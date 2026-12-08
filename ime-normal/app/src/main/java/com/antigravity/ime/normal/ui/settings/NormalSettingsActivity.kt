@@ -795,6 +795,7 @@ private fun TextPoolTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MozcAndDictTab(
     snap: NormalPrefsSnapshot,
@@ -877,7 +878,29 @@ private fun MozcAndDictTab(
                 onMessage("Mozc学習履歴を全消去しました")
             }) { Text("学習履歴を全消去") }
             OutlinedButton(onClick = { exportTsvLauncher.launch("mozc_user_dict.tsv") }) { Text("TSV書出") }
-            OutlinedButton(onClick = { importTsvLauncher.launch(arrayOf("text/*", "*/*")) }) { Text("TSV読込") }
+            OutlinedButton(onClick = { importTsvLauncher.launch(arrayOf("text/*", "*/*")) }) {
+                Text("外部辞書読込 (Gboard/MS-IME/SKK)")
+            }
+        }
+
+        HorizontalDivider()
+        Text("予測変換・辞書拡張ツール（ワンタップ追加）", fontWeight = FontWeight.Bold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
+                "配信・コメ職パック" to DICT_PACK_STREAMING,
+                "SNS・スラングパック" to DICT_PACK_SNS,
+                "記号・装飾パック" to DICT_PACK_SYMBOLS,
+                "挨拶・定型パック" to DICT_PACK_GREETINGS
+            ).forEach { (label, tsvPack) ->
+                OutlinedButton(onClick = {
+                    scope.launch {
+                        val added = withContext(Dispatchers.IO) { repository.importCustomDictTsv(tsvPack) }
+                        onMessage("「$label」から $added 件を追加しました")
+                    }
+                }) {
+                    Text(label, fontSize = 12.sp)
+                }
+            }
         }
 
         HorizontalDivider()
@@ -1608,6 +1631,48 @@ private fun KaomojiPresetPickerDialog(
         }
     )
 }
+
+private const val DICT_PACK_STREAMING = """わこつ	わこつ！	感動詞
+しょけん	初見です！	感動詞
+おつ	おつでした！	感動詞
+おつかれ	お疲れ様です！	感動詞
+ないすぱ	ナイスパ！	感動詞
+おし	推し	名詞
+おしまーく	推しマーク	名詞
+だんまく	弾幕	名詞
+こめしょく	コメ職	名詞
+はいしん	配信ありがとう！	感動詞"""
+
+private const val DICT_PACK_SNS = """てえてえ	てぇてぇ	名詞
+くさ	草	名詞
+それな	それな	感動詞
+わかりみ	わかりみ	名詞
+とうとい	尊い	形容詞
+神	神	名詞
+かみ	神	名詞
+つよ	つよつよ	名詞
+さいこう	最高！	感動詞
+すき	好きすぎる	形容詞"""
+
+private const val DICT_PACK_SYMBOLS = """きごう	★☆♪♫♡♥✨🔥👏	記号
+ほし	★	記号
+はーと	♡	記号
+おんぷ	♪	記号
+きらきら	✨	記号
+はくしゅ	👏👏👏	記号
+やじるし	→	記号
+かぎ	「」	記号
+すみ	【】	記号
+まる	●○◎	記号"""
+
+private const val DICT_PACK_GREETINGS = """おはよう	おはようございます！	感動詞
+こんにちは	こんにちは！	感動詞
+こんばんは	こんばんは！	感動詞
+おやすみ	おやすみなさい！	感動詞
+ありがとう	ありがとうございます！	感動詞
+おねがい	よろしくお願いします！	感動詞
+すみません	すみません	感動詞
+またね	また来ます！	感動詞"""
 
 private const val COMETYPE_LICENSE_TEXT = """Copyright (c) 2026 NormC₀lor. All Rights Reserved.
 

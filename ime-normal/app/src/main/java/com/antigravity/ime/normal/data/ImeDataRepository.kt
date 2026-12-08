@@ -62,6 +62,13 @@ class ImeDataRepository private constructor(context: Context) {
     val mozcBackend: MozcBackend by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         NativeMozcBackend().apply {
             init(File(appContext.filesDir, "mozc_history.tsv"))
+            try {
+                val jpTsv = appContext.assets.open("mozc_jp_dict.tsv").bufferedReader().use { it.readText() }
+                val enTsv = appContext.assets.open("mozc_en_dict.tsv").bufferedReader().use { it.readText() }
+                loadSystemDictionaries(jpTsv, enTsv)
+            } catch (_: Exception) {
+                // Fallback to built-in lexicon if asset files are unavailable
+            }
             setLearningEnabled(pendingLearningEnabled)
             isMozcInitialized = true
         }

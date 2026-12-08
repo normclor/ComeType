@@ -13,6 +13,11 @@ struct DictEntry {
     int baseCost = 100;
 };
 
+struct EnDictEntry {
+    std::string word;
+    int rank = 1000;
+};
+
 struct MozcState {
     std::string composingDisplay;   // e.g. "きょう" or "hello"
     std::string readingKey;         // normalized key for dictionary lookup
@@ -33,6 +38,7 @@ public:
     void clearHistory();
 
     void reloadUserDictionary(const std::vector<DictEntry>& entries);
+    void loadSystemDictionaries(const std::string& jpTsv, const std::string& enTsv);
 
     MozcState inputChar(char ch);
     MozcState backspace();
@@ -55,16 +61,18 @@ private:
     std::string rawEnglish_;
 
     std::vector<DictEntry> systemJpDict_;
-    std::vector<std::string> systemEnWords_;
+    std::vector<EnDictEntry> systemEnDict_;
     std::vector<DictEntry> userDict_;
     std::unordered_map<std::string, int> historyBoost_; // key: reading + "\t" + word -> frequency
 
     void initSystemDictionaries();
+    void sortSystemDictionaries();
     void loadHistory();
     void saveHistory() const;
     void recordSelection(const std::string& reading, const std::string& word);
 
     void processRomajiChar(char lowerCh);
+    std::string buildClauseConversion(const std::string& key) const;
     std::vector<std::string> buildCandidates(const std::string& display, const std::string& key) const;
 };
 

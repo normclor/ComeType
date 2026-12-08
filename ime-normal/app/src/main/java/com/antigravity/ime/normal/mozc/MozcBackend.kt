@@ -15,6 +15,7 @@ interface MozcBackend {
     fun setLearningEnabled(enabled: Boolean)
     fun clearHistory()
     fun reloadUserDictionary(entries: List<CustomDictEntryEntity>)
+    fun loadSystemDictionaries(jpTsv: String, enTsv: String)
     fun inputChar(ch: Char): MozcCompositionState
     fun backspace(): MozcCompositionState
     fun commitCandidate(index: Int): String
@@ -48,6 +49,7 @@ class NativeMozcBackend : MozcBackend {
         words: Array<String>,
         poses: Array<String>
     )
+    private external fun nativeLoadSystemDictionaries(jpTsv: String, enTsv: String)
     private external fun nativeInputChar(ch: Char): Array<String>
     private external fun nativeBackspace(): Array<String>
     private external fun nativeCommitCandidate(index: Int): String
@@ -75,6 +77,10 @@ class NativeMozcBackend : MozcBackend {
         val w = Array(entries.size) { entries[it].word }
         val p = Array(entries.size) { entries[it].pos }
         nativeReloadUserDictionary(r, w, p)
+    }
+
+    override fun loadSystemDictionaries(jpTsv: String, enTsv: String) {
+        nativeLoadSystemDictionaries(jpTsv, enTsv)
     }
 
     override fun inputChar(ch: Char): MozcCompositionState = parseArray(nativeInputChar(ch))
@@ -132,20 +138,70 @@ class JvmMozcBackend : MozcBackend {
         "-" to "ー"
     )
 
-    private val systemJp = listOf(
-        "きょう" to "今日", "きょう" to "京",
-        "かんじ" to "漢字", "かんじ" to "感じ",
-        "やった" to "やった", "わこつ" to "わこつ",
-        "たてがき" to "縦書き", "おはよう" to "おはようございます"
-    )
+    private data class JpSysEntry(val reading: String, val word: String, val cost: Int)
+    private data class EnSysEntry(val word: String, val rank: Int)
 
-    private val systemEn = listOf("hello", "help", "hero", "here", "iriam", "input", "keyboard")
+    private var systemJp: List<JpSysEntry> = listOf(
+        JpSysEntry("きょう", "今日", 10), JpSysEntry("きょう", "京", 30),
+        JpSysEntry("かんじ", "漢字", 10), JpSysEntry("かんじ", "感じ", 20),
+        JpSysEntry("やった", "やった", 10), JpSysEntry("わこつ", "わこつ", 10),
+        JpSysEntry("たてがき", "縦書き", 10), JpSysEntry("おはよう", "おはようございます", 10)
+    ).sortedWith(compareBy<JpSysEntry> { it.reading }.thenBy { it.cost })
+
+    private var systemEn: List<EnSysEntry> = listOf(
+        "hello", "help", "hero", "here", "iriam", "input", "keyboard"
+    ).mapIndexed { idx, w -> EnSysEntry(w, idx + 1) }.sortedBy { it.word }
 
     override fun init(historyFile: File) {}
     override fun setJapaneseMode(isJapanese: Boolean) { japaneseMode = isJapanese }
     override fun setLearningEnabled(enabled: Boolean) { learningEnabled = enabled }
     override fun clearHistory() { historyBoost.clear() }
     override fun reloadUserDictionary(entries: List<CustomDictEntryEntity>) { userDict = entries }
+
+    override fun loadSystemDictionaries(jpTsv: String, enTsv: String) {
+        val jpMap = LinkedHashMap<Pair<String, String>, Int>()
+        for (e in systemJp) {
+            jpMap[e.reading to e.word] = e.cost
+        }
+        if (jpTsv.isNotEmpty()) {
+            for (raw in jpTsv.lineSequence()) {
+                val line = raw.trimEnd('\r')
+                if (line.isEmpty() || line.startsWith("#")) continue
+                val parts = line.split('\t')
+                if (parts.size < 2) continue
+                val r = parts[0]
+                val w = parts[1]
+                val c = parts.getOrNull(2)?.toIntOrNull() ?: 3000
+                if (r.isNotEmpty() && w.isNotEmpty()) {
+                    val k = r to w
+                    val prev = jpMap[k]
+                    if (prev == null || c < prev) jpMap[k] = c
+                }
+            }
+        }
+        systemJp = jpMap.entries
+            .map { JpSysEntry(it.key.first, it.key.second, it.value) }
+            .sortedWith(compareBy<JpSysEntry> { it.reading }.thenBy { it.cost }.thenBy { it.word })
+
+        val enMap = LinkedHashMap<String, EnSysEntry>()
+        for (e in systemEn) {
+            enMap[e.word.lowercase(Locale.ROOT)] = e
+        }
+        if (enTsv.isNotEmpty()) {
+            var fallback = 1000
+            for (raw in enTsv.lineSequence()) {
+                val line = raw.trimEnd('\r')
+                if (line.isEmpty() || line.startsWith("#")) continue
+                val parts = line.split('\t')
+                val w = parts[0]
+                val rank = parts.getOrNull(1)?.toIntOrNull() ?: fallback++
+                if (w.isNotEmpty()) {
+                    enMap.putIfAbsent(w.lowercase(Locale.ROOT), EnSysEntry(w, rank))
+                }
+            }
+        }
+        systemEn = enMap.values.sortedBy { it.word.lowercase(Locale.ROOT) }
+    }
 
     override fun inputChar(ch: Char): MozcCompositionState {
         if (japaneseMode) processRomaji(ch) else rawEnglish.append(ch)
@@ -242,15 +298,28 @@ class JvmMozcBackend : MozcBackend {
             scored[word] = base + boost
         }
 
+        var hasExactMatch = false
         for (e in userDict) {
             val rLow = e.reading.lowercase(Locale.ROOT)
-            if (e.reading == key || rLow == lowerKey) add(e.word, 10000)
-            else if (e.reading.startsWith(key) || rLow.startsWith(lowerKey)) add(e.word, 8500 - e.reading.length)
+            if (e.reading == key || rLow == lowerKey) {
+                hasExactMatch = true
+                add(e.word, 10000)
+            } else if (e.reading.startsWith(key) || rLow.startsWith(lowerKey)) {
+                add(e.word, 8500 - e.reading.length)
+            }
         }
         if (japaneseMode) {
-            for ((r, w) in systemJp) {
-                if (r == key) add(w, 7000)
-                else if (r.startsWith(key)) add(w, 5000 - r.length)
+            for (e in systemJp) {
+                if (e.reading == key) {
+                    hasExactMatch = true
+                    add(e.word, 7500 - (e.cost / 2).coerceAtMost(3500))
+                } else if (e.reading.startsWith(key)) {
+                    add(e.word, 5500 - (e.cost / 2).coerceAtMost(2500) - e.reading.length * 20)
+                }
+            }
+            if (!hasExactMatch && key.length >= 3) {
+                val clausal = buildClauseConversion(key)
+                if (clausal.isNotEmpty() && clausal != key) add(clausal, 6800)
             }
             add(key, 3000)
             val kata = buildString {
@@ -259,12 +328,48 @@ class JvmMozcBackend : MozcBackend {
             if (kata != key) add(kata, 2500)
         } else {
             add(display, 7500)
-            for (w in systemEn) {
-                if (w.equals(display, ignoreCase = true)) add(w, 7000)
-                else if (w.startsWith(lowerKey)) add(w, 5500 - w.length)
+            for (e in systemEn) {
+                if (e.word.equals(display, ignoreCase = true)) add(e.word, 7000)
+                else if (e.word.lowercase(Locale.ROOT).startsWith(lowerKey)) {
+                    add(e.word, 6500 - (e.rank / 4).coerceAtMost(2500) - e.word.length * 10)
+                }
             }
         }
         val cands = scored.entries.sortedByDescending { it.value }.map { it.key }.take(30)
         return MozcCompositionState(display, cands)
+    }
+
+    private fun buildClauseConversion(key: String): String {
+        val sb = StringBuilder()
+        var pos = 0
+        while (pos < key.length) {
+            val rem = key.substring(pos)
+            var bestWord = ""
+            var bestLen = 0
+            for (e in userDict) {
+                if (e.reading.length > bestLen && rem.startsWith(e.reading)) {
+                    bestLen = e.reading.length
+                    bestWord = e.word
+                }
+            }
+            val maxTry = rem.length.coerceAtMost(12)
+            for (len in maxTry downTo (bestLen + 1)) {
+                val probe = rem.substring(0, len)
+                val hit = systemJp.firstOrNull { it.reading == probe }
+                if (hit != null) {
+                    bestLen = len
+                    bestWord = hit.word
+                    break
+                }
+            }
+            if (bestLen > 0) {
+                sb.append(bestWord)
+                pos += bestLen
+            } else {
+                sb.append(key[pos])
+                pos += 1
+            }
+        }
+        return sb.toString()
     }
 }

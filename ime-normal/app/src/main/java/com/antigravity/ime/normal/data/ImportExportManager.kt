@@ -115,21 +115,51 @@ object ImportExportManager {
         return sb.toString()
     }
 
+    /**
+     * Auto-detects and parses:
+     * 1) Gboard / Google Japanese Input / Mozc TSV (reading<TAB>word[<TAB>pos])
+     * 2) Microsoft IME dictionary export (!Microsoft IME header + reading<TAB>word<TAB>pos)
+     * 3) SKK-JISYO format (reading /cand1/cand2;annotation/)
+     */
     fun parseCustomDictTsv(tsv: String): List<CustomDictEntryEntity> {
         val result = mutableListOf<CustomDictEntryEntity>()
         val seen = HashSet<Pair<String, String>>()
         for (rawLine in tsv.split('\n', '\r')) {
             val line = rawLine.trim()
-            if (line.isEmpty() || line.startsWith("#")) continue
-            val cols = line.split('\t')
-            if (cols.size < 2) continue
-            val reading = cols[0].trim()
-            val word = cols[1].trim()
-            if (reading.isEmpty() || word.isEmpty()) continue
-            val pos = if (cols.size >= 3) WordPos.fromAny(cols[2]).mozcTag else WordPos.NOUN.mozcTag
-            val key = reading to word
-            if (seen.add(key)) {
-                result.add(CustomDictEntryEntity(reading = reading, word = word, pos = pos))
+            if (line.isEmpty() || line.startsWith("#") || line.startsWith(";") || line.startsWith("!")) {
+                continue
+            }
+            if (line.contains('\t')) {
+                val cols = line.split('\t')
+                if (cols.size < 2) continue
+                val reading = cols[0].trim()
+                val word = cols[1].trim()
+                if (reading.isEmpty() || word.isEmpty()) continue
+                val pos = if (cols.size >= 3) WordPos.fromAny(cols[2]).mozcTag else WordPos.NOUN.mozcTag
+                val key = reading to word
+                if (seen.add(key)) {
+                    result.add(CustomDictEntryEntity(reading = reading, word = word, pos = pos))
+                }
+            } else {
+                // Try SKK-JISYO format: "reading /cand1/cand2;note/"
+                val spaceIdx = line.indexOf(' ')
+                if (spaceIdx <= 0) continue
+                val reading = line.substring(0, spaceIdx).trim()
+                val rest = line.substring(spaceIdx + 1).trim()
+                if (!rest.startsWith("/")) continue
+                for (rawCand in rest.split('/')) {
+                    val semi = rawCand.indexOf(';')
+                    val cand = (if (semi >= 0) rawCand.substring(0, semi) else rawCand).trim()
+                    if (cand.isNotEmpty() && seen.add(reading to cand)) {
+                        result.add(
+                            CustomDictEntryEntity(
+                                reading = reading,
+                                word = cand,
+                                pos = WordPos.NOUN.mozcTag
+                            )
+                        )
+                    }
+                }
             }
         }
         return result

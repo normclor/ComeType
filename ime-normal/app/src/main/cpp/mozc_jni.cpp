@@ -87,6 +87,20 @@ Java_com_antigravity_ime_normal_mozc_NativeMozcBackend_nativeReloadUserDictionar
     g_engine.reloadUserDictionary(entries);
 }
 
+JNIEXPORT void JNICALL
+Java_com_antigravity_ime_normal_mozc_NativeMozcBackend_nativeLoadSystemDictionaries(
+    JNIEnv* env, jobject, jstring jpTsv, jstring enTsv
+) {
+    const char* rawJp = jpTsv ? env->GetStringUTFChars(jpTsv, nullptr) : nullptr;
+    const char* rawEn = enTsv ? env->GetStringUTFChars(enTsv, nullptr) : nullptr;
+    std::string jp = rawJp ? rawJp : "";
+    std::string en = rawEn ? rawEn : "";
+    if (jpTsv && rawJp) env->ReleaseStringUTFChars(jpTsv, rawJp);
+    if (enTsv && rawEn) env->ReleaseStringUTFChars(enTsv, rawEn);
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_engine.loadSystemDictionaries(jp, en);
+}
+
 JNIEXPORT jobjectArray JNICALL
 Java_com_antigravity_ime_normal_mozc_NativeMozcBackend_nativeInputChar(
     JNIEnv* env, jobject, jchar ch

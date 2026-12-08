@@ -1,6 +1,7 @@
 package com.antigravity.ime.normal
 
 import com.antigravity.ime.normal.data.CustomDictEntryEntity
+import com.antigravity.ime.normal.data.ImportExportManager
 import com.antigravity.ime.normal.data.WordPos
 import com.antigravity.ime.normal.mozc.JvmMozcBackend
 import org.junit.Assert.assertEquals
@@ -117,5 +118,46 @@ class MozcEngineTest {
 
         engine.clearHistory()
         assertEquals("きょう", engine.commitRawComposing())
+    }
+
+    @Test
+    fun systemDictionaryLoadAndMultiClauseConversionWork() {
+        val engine = JvmMozcBackend().apply {
+            init(File("test_history.tsv"))
+            setJapaneseMode(true)
+            loadSystemDictionaries(
+                jpTsv = "きょうは\t今日は\t500\nてんきが\t天気が\t600\nいいです\t良いです\t700\n",
+                enTsv = "awesome\t10\nawfully\t20\n"
+            )
+        }
+        var st = engine.inputChar('k')
+        for (c in "youhatennkigaiidesu") st = engine.inputChar(c)
+        assertEquals("きょうはてんきがいいです", st.composingDisplay)
+        assertTrue(st.candidates.contains("今日は天気が良いです"))
+
+        engine.reset()
+        engine.setJapaneseMode(false)
+        engine.inputChar('a')
+        st = engine.inputChar('w')
+        assertTrue(st.candidates.contains("awesome"))
+        assertTrue(st.candidates.contains("awfully"))
+    }
+
+    @Test
+    fun importManagerParsesGboardMsImeAndSkkFormats() {
+        val mixed = """
+            # Gboard / Mozc comment
+            !Microsoft IME Dictionary Tool
+            きょう	今日	名詞
+            わこつ	わこつ！	感動詞
+            ;; SKK-JISYO comment
+            かんじ /漢字;kanji/感じ/
+        """.trimIndent()
+        val parsed = ImportExportManager.parseCustomDictTsv(mixed)
+        assertEquals(4, parsed.size)
+        assertTrue(parsed.any { it.reading == "きょう" && it.word == "今日" })
+        assertTrue(parsed.any { it.reading == "わこつ" && it.word == "わこつ！" })
+        assertTrue(parsed.any { it.reading == "かんじ" && it.word == "漢字" })
+        assertTrue(parsed.any { it.reading == "かんじ" && it.word == "感じ" })
     }
 }
