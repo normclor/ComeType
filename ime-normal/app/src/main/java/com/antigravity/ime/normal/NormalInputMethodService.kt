@@ -45,6 +45,8 @@ import com.antigravity.ime.normal.ui.keyboard.TopToolbarView
 import com.antigravity.ime.normal.ui.settings.NormalSettingsActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 class NormalInputMethodService : InputMethodService() {
@@ -53,6 +55,7 @@ class NormalInputMethodService : InputMethodService() {
     private lateinit var repository: ImeDataRepository
     private lateinit var clipboardStore: ClipboardHistoryStore
     private var clipboardManager: ClipboardManager? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val undoTracker = UndoTracker()
 
     private var snap: NormalPrefsSnapshot? = null
@@ -157,27 +160,31 @@ class NormalInputMethodService : InputMethodService() {
             clipboardManager?.removePrimaryClipChangedListener(clipboardListener)
         } catch (_: Exception) {
         }
+        serviceScope.cancel()
         bgLayer?.releaseAll()
         super.onDestroy()
     }
 
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
-        val s = snap ?: prefs.snapshot()
-        if (!s.clipboardHistoryEnabled) return@OnPrimaryClipChangedListener
-        if (activeFieldOverride == FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE) return@OnPrimaryClipChangedListener
-        val cm = clipboardManager ?: return@OnPrimaryClipChangedListener
-        val clip = cm.primaryClip ?: return@OnPrimaryClipChangedListener
-        val desc = clip.description
-        val isSensitive = desc?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
-        if (isSensitive) return@OnPrimaryClipChangedListener
-        if (clip.itemCount > 0) {
-            val text = clip.getItemAt(0)?.coerceToText(this)?.toString() ?: ""
-            if (text.isNotEmpty()) {
-                clipboardStore.recordCopy(text)
-                if (clipboardBarVisible) {
-                    refreshClipboardBar()
+        try {
+            val s = snap ?: prefs.snapshot()
+            if (!s.clipboardHistoryEnabled) return@OnPrimaryClipChangedListener
+            if (activeFieldOverride == FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE) return@OnPrimaryClipChangedListener
+            val cm = clipboardManager ?: return@OnPrimaryClipChangedListener
+            val clip = cm.primaryClip ?: return@OnPrimaryClipChangedListener
+            val desc = clip.description
+            val isSensitive = desc?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
+            if (isSensitive) return@OnPrimaryClipChangedListener
+            if (clip.itemCount > 0) {
+                val text = clip.getItemAt(0)?.coerceToText(this)?.toString() ?: ""
+                if (text.isNotEmpty()) {
+                    clipboardStore.recordCopy(text)
+                    if (clipboardBarVisible) {
+                        refreshClipboardBar()
+                    }
                 }
             }
+        } catch (_: Exception) {
         }
     }
 
@@ -897,7 +904,7 @@ class NormalInputMethodService : InputMethodService() {
                     setPadding(dp(6), dp(4), dp(6), dp(4))
                     setOnTouchListener { _, ev ->
                         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-                            CoroutineScope(Dispatchers.IO).launch {
+                            serviceScope.launch {
                                 repository.addPoolItem(null, item.text, true)
                             }
                             true
@@ -973,15 +980,21 @@ class NormalInputMethodService : InputMethodService() {
     }
 
     private fun commitAndTrack(text: String) {
-        currentInputConnection?.commitText(text, 1)
-        undoTracker.recordCommit(text)
-        toolbarView?.setUndoEnabled(true)
+        try {
+            currentInputConnection?.commitText(text, 1)
+            undoTracker.recordCommit(text)
+            toolbarView?.setUndoEnabled(true)
+        } catch (_: Exception) {
+        }
     }
 
     private fun performUndo() {
         val len = undoTracker.popLastLength() ?: return
-        currentInputConnection?.deleteSurroundingText(len, 0)
-        toolbarView?.setUndoEnabled(undoTracker.canUndo())
+        try {
+            currentInputConnection?.deleteSurroundingText(len, 0)
+            toolbarView?.setUndoEnabled(undoTracker.canUndo())
+        } catch (_: Exception) {
+        }
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()

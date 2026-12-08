@@ -16,6 +16,7 @@ interface MozcBackend {
     fun clearHistory()
     fun reloadUserDictionary(entries: List<CustomDictEntryEntity>)
     fun loadSystemDictionaries(jpTsv: String, enTsv: String)
+    fun loadSystemDictionariesWithFiles(baseJpTsv: String, enTsv: String, extraFilePaths: List<String>)
     fun inputChar(ch: Char): MozcCompositionState
     fun backspace(): MozcCompositionState
     fun commitCandidate(index: Int): String
@@ -24,13 +25,37 @@ interface MozcBackend {
 }
 
 /**
+ * Crash-safe factory returning NativeMozcBackend when JNI library loads cleanly,
+ * falling back to JvmMozcBackend if native loading fails on an unsupported device.
+ */
+object MozcBackendFactory {
+    fun create(): MozcBackend {
+        return if (NativeMozcBackend.isNativeAvailable()) {
+            NativeMozcBackend()
+        } else {
+            JvmMozcBackend()
+        }
+    }
+}
+
+/**
  * Production Android backend backed by C++ JNI libmozc_jni.so.
  */
 class NativeMozcBackend : MozcBackend {
     companion object {
+        @Volatile
+        private var nativeLoaded: Boolean = false
+
         init {
-            System.loadLibrary("mozc_jni")
+            nativeLoaded = try {
+                System.loadLibrary("mozc_jni")
+                true
+            } catch (_: Throwable) {
+                false
+            }
         }
+
+        fun isNativeAvailable(): Boolean = nativeLoaded
 
         private fun parseArray(arr: Array<String>): MozcCompositionState {
             if (arr.isEmpty()) return MozcCompositionState("", emptyList())
@@ -50,6 +75,11 @@ class NativeMozcBackend : MozcBackend {
         poses: Array<String>
     )
     private external fun nativeLoadSystemDictionaries(jpTsv: String, enTsv: String)
+    private external fun nativeLoadSystemDictionariesWithFiles(
+        baseJpTsv: String,
+        enTsv: String,
+        extraPaths: Array<String>
+    )
     private external fun nativeInputChar(ch: Char): Array<String>
     private external fun nativeBackspace(): Array<String>
     private external fun nativeCommitCandidate(index: Int): String
@@ -81,6 +111,14 @@ class NativeMozcBackend : MozcBackend {
 
     override fun loadSystemDictionaries(jpTsv: String, enTsv: String) {
         nativeLoadSystemDictionaries(jpTsv, enTsv)
+    }
+
+    override fun loadSystemDictionariesWithFiles(
+        baseJpTsv: String,
+        enTsv: String,
+        extraFilePaths: List<String>
+    ) {
+        nativeLoadSystemDictionariesWithFiles(baseJpTsv, enTsv, extraFilePaths.toTypedArray())
     }
 
     override fun inputChar(ch: Char): MozcCompositionState = parseArray(nativeInputChar(ch))
@@ -159,12 +197,20 @@ class JvmMozcBackend : MozcBackend {
     override fun reloadUserDictionary(entries: List<CustomDictEntryEntity>) { userDict = entries }
 
     override fun loadSystemDictionaries(jpTsv: String, enTsv: String) {
+        loadSystemDictionariesWithFiles(jpTsv, enTsv, emptyList())
+    }
+
+    override fun loadSystemDictionariesWithFiles(
+        baseJpTsv: String,
+        enTsv: String,
+        extraFilePaths: List<String>
+    ) {
         val jpMap = LinkedHashMap<Pair<String, String>, Int>()
         for (e in systemJp) {
             jpMap[e.reading to e.word] = e.cost
         }
-        if (jpTsv.isNotEmpty()) {
-            for (raw in jpTsv.lineSequence()) {
+        fun parseJpStream(seq: Sequence<String>) {
+            for (raw in seq) {
                 val line = raw.trimEnd('\r')
                 if (line.isEmpty() || line.startsWith("#")) continue
                 val parts = line.split('\t')
@@ -176,6 +222,17 @@ class JvmMozcBackend : MozcBackend {
                     val k = r to w
                     val prev = jpMap[k]
                     if (prev == null || c < prev) jpMap[k] = c
+                }
+            }
+        }
+        if (baseJpTsv.isNotEmpty()) {
+            parseJpStream(baseJpTsv.lineSequence())
+        }
+        for (path in extraFilePaths) {
+            val f = File(path)
+            if (f.exists()) {
+                f.bufferedReader(Charsets.UTF_8).use { reader ->
+                    parseJpStream(reader.lineSequence())
                 }
             }
         }

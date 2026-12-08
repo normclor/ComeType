@@ -7,6 +7,8 @@ import com.antigravity.ime.normal.core.AutoInputResolver
 import com.antigravity.ime.normal.core.BackgroundType
 import com.antigravity.ime.normal.core.ClipboardHistoryStore
 import com.antigravity.ime.normal.core.EnterActionHandler
+import com.antigravity.ime.normal.core.ExtraDictManager
+import com.antigravity.ime.normal.core.ExtraDictMeta
 import com.antigravity.ime.normal.core.EnterDecision
 import com.antigravity.ime.normal.core.FieldOverride
 import com.antigravity.ime.normal.core.GridCellRole
@@ -470,5 +472,48 @@ class NormalImeCoreTest {
         val cleared = ClipboardHistoryStore.clearUnpinned(restored)
         assertEquals(1, cleared.size)
         assertEquals("second", cleared[0].text)
+    }
+
+    @Test
+    fun extraDictManagerParsesNeologdSkkAndTsvAndRoundTripsIndex() {
+        val (fmt1, neologd) = ExtraDictManager.parseLineToTsv(
+            "初音ミク,1288,1288,2500,名詞,固有名詞,人名,一般,*,*,初音ミク,ハツネミク,ハツネミク"
+        )
+        assertEquals("NEologd/MeCab", fmt1)
+        assertEquals(1, neologd.size)
+        assertEquals("はつねみく", neologd[0].first)
+        assertEquals("初音ミク", neologd[0].second)
+
+        val (fmt2, skk) = ExtraDictManager.parseLineToTsv("しらす /しらす🎀;推し/白子/")
+        assertEquals("SKK", fmt2)
+        assertEquals(2, skk.size)
+        assertEquals("しらす🎀", skk[0].second)
+        assertEquals("白子", skk[1].second)
+
+        val (fmt3, tsv) = ExtraDictManager.parseLineToTsv("こめたいぷ\tC₀meType\t100")
+        assertEquals("TSV", fmt3)
+        assertEquals("C₀meType", tsv[0].second)
+        assertEquals(100, tsv[0].third)
+
+        val metas = listOf(
+            ExtraDictMeta("ed_1", "NEologd人名", "NEologd/MeCab", "ed_1.tsv", 12000, enabled = true, installedAtMs = 1000L)
+        )
+        val restored = ExtraDictManager.deserializeIndex(ExtraDictManager.serializeIndex(metas))
+        assertEquals(metas, restored)
+    }
+
+    @Test
+    fun jvmMozcBackendLoadsExtraDictionaryFromFile() {
+        val tmp = File.createTempFile("extra_proper", ".tsv")
+        try {
+            tmp.writeText("にじさんじ\tにじさんじ\t100\n", Charsets.UTF_8)
+            val backend = com.antigravity.ime.normal.mozc.JvmMozcBackend()
+            backend.loadSystemDictionariesWithFiles("", "", listOf(tmp.absolutePath))
+            var st = backend.inputChar('n')
+            for (c in "ijisannji") st = backend.inputChar(c)
+            assertTrue(st.candidates.contains("にじさんじ"))
+        } finally {
+            tmp.delete()
+        }
     }
 }

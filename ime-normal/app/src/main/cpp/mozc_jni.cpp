@@ -91,58 +91,114 @@ JNIEXPORT void JNICALL
 Java_com_antigravity_ime_normal_mozc_NativeMozcBackend_nativeLoadSystemDictionaries(
     JNIEnv* env, jobject, jstring jpTsv, jstring enTsv
 ) {
-    const char* rawJp = jpTsv ? env->GetStringUTFChars(jpTsv, nullptr) : nullptr;
-    const char* rawEn = enTsv ? env->GetStringUTFChars(enTsv, nullptr) : nullptr;
-    std::string jp = rawJp ? rawJp : "";
-    std::string en = rawEn ? rawEn : "";
-    if (jpTsv && rawJp) env->ReleaseStringUTFChars(jpTsv, rawJp);
-    if (enTsv && rawEn) env->ReleaseStringUTFChars(enTsv, rawEn);
-    std::lock_guard<std::mutex> lock(g_mutex);
-    g_engine.loadSystemDictionaries(jp, en);
+    try {
+        const char* rawJp = jpTsv ? env->GetStringUTFChars(jpTsv, nullptr) : nullptr;
+        const char* rawEn = enTsv ? env->GetStringUTFChars(enTsv, nullptr) : nullptr;
+        std::string jp = rawJp ? rawJp : "";
+        std::string en = rawEn ? rawEn : "";
+        if (jpTsv && rawJp) env->ReleaseStringUTFChars(jpTsv, rawJp);
+        if (enTsv && rawEn) env->ReleaseStringUTFChars(enTsv, rawEn);
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_engine.loadSystemDictionaries(jp, en);
+    } catch (...) {
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_antigravity_ime_normal_mozc_NativeMozcBackend_nativeLoadSystemDictionariesWithFiles(
+    JNIEnv* env, jobject, jstring baseJpTsv, jstring enTsv, jobjectArray extraPaths
+) {
+    try {
+        const char* rawJp = baseJpTsv ? env->GetStringUTFChars(baseJpTsv, nullptr) : nullptr;
+        const char* rawEn = enTsv ? env->GetStringUTFChars(enTsv, nullptr) : nullptr;
+        std::string jp = rawJp ? rawJp : "";
+        std::string en = rawEn ? rawEn : "";
+        if (baseJpTsv && rawJp) env->ReleaseStringUTFChars(baseJpTsv, rawJp);
+        if (enTsv && rawEn) env->ReleaseStringUTFChars(enTsv, rawEn);
+
+        std::vector<std::string> paths;
+        if (extraPaths != nullptr) {
+            jsize n = env->GetArrayLength(extraPaths);
+            paths.reserve(static_cast<size_t>(n));
+            for (jsize i = 0; i < n; ++i) {
+                auto pObj = static_cast<jstring>(env->GetObjectArrayElement(extraPaths, i));
+                if (pObj != nullptr) {
+                    const char* p = env->GetStringUTFChars(pObj, nullptr);
+                    if (p != nullptr) {
+                        paths.emplace_back(p);
+                        env->ReleaseStringUTFChars(pObj, p);
+                    }
+                    env->DeleteLocalRef(pObj);
+                }
+            }
+        }
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_engine.loadSystemDictionariesFromFiles(jp, en, paths);
+    } catch (...) {
+    }
 }
 
 JNIEXPORT jobjectArray JNICALL
 Java_com_antigravity_ime_normal_mozc_NativeMozcBackend_nativeInputChar(
     JNIEnv* env, jobject, jchar ch
 ) {
-    std::lock_guard<std::mutex> lock(g_mutex);
-    auto st = g_engine.inputChar(static_cast<char>(ch & 0x7F));
-    return toCandidateArray(env, st);
+    try {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        auto st = g_engine.inputChar(static_cast<char>(ch & 0x7F));
+        return toCandidateArray(env, st);
+    } catch (...) {
+        return toCandidateArray(env, antigravity::mozc::MozcState{});
+    }
 }
 
 JNIEXPORT jobjectArray JNICALL
 Java_com_antigravity_ime_normal_mozc_NativeMozcBackend_nativeBackspace(
     JNIEnv* env, jobject
 ) {
-    std::lock_guard<std::mutex> lock(g_mutex);
-    auto st = g_engine.backspace();
-    return toCandidateArray(env, st);
+    try {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        auto st = g_engine.backspace();
+        return toCandidateArray(env, st);
+    } catch (...) {
+        return toCandidateArray(env, antigravity::mozc::MozcState{});
+    }
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_antigravity_ime_normal_mozc_NativeMozcBackend_nativeCommitCandidate(
     JNIEnv* env, jobject, jint index
 ) {
-    std::lock_guard<std::mutex> lock(g_mutex);
-    std::string out = g_engine.commitCandidate(static_cast<int>(index));
-    return env->NewStringUTF(out.c_str());
+    try {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        std::string out = g_engine.commitCandidate(static_cast<int>(index));
+        return env->NewStringUTF(out.c_str());
+    } catch (...) {
+        return env->NewStringUTF("");
+    }
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_antigravity_ime_normal_mozc_NativeMozcBackend_nativeCommitRawComposing(
     JNIEnv* env, jobject
 ) {
-    std::lock_guard<std::mutex> lock(g_mutex);
-    std::string out = g_engine.commitRawComposing();
-    return env->NewStringUTF(out.c_str());
+    try {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        std::string out = g_engine.commitRawComposing();
+        return env->NewStringUTF(out.c_str());
+    } catch (...) {
+        return env->NewStringUTF("");
+    }
 }
 
 JNIEXPORT void JNICALL
 Java_com_antigravity_ime_normal_mozc_NativeMozcBackend_nativeReset(
     JNIEnv*, jobject
 ) {
-    std::lock_guard<std::mutex> lock(g_mutex);
-    g_engine.reset();
+    try {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_engine.reset();
+    } catch (...) {
+    }
 }
 
 } // extern "C"

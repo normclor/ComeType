@@ -943,6 +943,28 @@ private fun MozcAndDictTab(
     var newWord by remember { mutableStateOf("") }
     var newPos by remember { mutableStateOf(WordPos.NOUN) }
     var posMenuExpanded by remember { mutableStateOf(false) }
+    var extraDicts by remember { mutableStateOf(repository.listExtraDicts()) }
+
+    val extraDictLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            onMessage("固有名詞・拡張辞書を読み込み中...")
+            val fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "固有名詞辞書"
+            val result = withContext(Dispatchers.IO) {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    repository.installExtraDict(fileName, stream)
+                }
+            }
+            extraDicts = repository.listExtraDicts()
+            if (result != null && result.entryCount > 0) {
+                onMessage("「${result.meta?.name}」(${result.detectedFormat}) ${result.entryCount}語を追加しました")
+            } else {
+                onMessage("有効な辞書データが見つかりませんでした")
+            }
+        }
+    }
 
     val exportTsvLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/tab-separated-values")
@@ -1063,6 +1085,54 @@ private fun MozcAndDictTab(
                 }
             ) {
                 Text("Core に戻す", fontSize = 12.sp)
+            }
+        }
+
+        HorizontalDivider()
+        Text("固有名詞・拡張辞書マネージャー（NEologd / SKK / TSV対応）", fontWeight = FontWeight.Bold)
+        Text(
+            "MeCab/NEologd CSV(.csv/.gz)・SKK-JISYO・Mozc/Gboard TSV を追加して固有名詞変換を強化できます",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Button(onClick = { extraDictLauncher.launch(arrayOf("*/*")) }) {
+            Text("固有名詞・外部辞書を追加 (.csv / .tsv / .gz / SKK)")
+        }
+        extraDicts.forEach { dict ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(dict.name, fontWeight = FontWeight.Medium)
+                    Text(
+                        "${dict.format} / ${dict.entryCount}語",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                Switch(
+                    checked = dict.enabled,
+                    onCheckedChange = { enabled ->
+                        scope.launch {
+                            extraDicts = withContext(Dispatchers.IO) {
+                                repository.toggleExtraDict(dict.id, enabled)
+                            }
+                        }
+                    }
+                )
+                OutlinedButton(
+                    modifier = Modifier.padding(start = 6.dp),
+                    onClick = {
+                        scope.launch {
+                            extraDicts = withContext(Dispatchers.IO) {
+                                repository.deleteExtraDict(dict.id)
+                            }
+                            onMessage("「${dict.name}」を削除しました")
+                        }
+                    }
+                ) {
+                    Text("削除", fontSize = 12.sp)
+                }
             }
         }
 

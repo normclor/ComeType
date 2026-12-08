@@ -37,8 +37,15 @@ public:
 
     void clearHistory();
 
+    static constexpr size_t MAX_SYSTEM_JP_ENTRIES = 500000;
+
     void reloadUserDictionary(const std::vector<DictEntry>& entries);
     void loadSystemDictionaries(const std::string& jpTsv, const std::string& enTsv);
+    void loadSystemDictionariesFromFiles(
+        const std::string& baseJpTsv,
+        const std::string& enTsv,
+        const std::vector<std::string>& extraJpFilePaths
+    );
 
     MozcState inputChar(char ch);
     MozcState backspace();

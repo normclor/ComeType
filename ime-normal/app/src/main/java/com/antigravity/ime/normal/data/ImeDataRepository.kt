@@ -2,10 +2,13 @@ package com.antigravity.ime.normal.data
 
 import android.content.Context
 import android.content.Intent
+import com.antigravity.ime.normal.core.ExtraDictInstallResult
+import com.antigravity.ime.normal.core.ExtraDictManager
+import com.antigravity.ime.normal.core.ExtraDictMeta
 import com.antigravity.ime.normal.core.NormalPrefs
 import com.antigravity.ime.normal.core.SudachiDictTier
 import com.antigravity.ime.normal.mozc.MozcBackend
-import com.antigravity.ime.normal.mozc.NativeMozcBackend
+import com.antigravity.ime.normal.mozc.MozcBackendFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -67,10 +70,14 @@ class ImeDataRepository private constructor(context: Context) {
     @Volatile
     private var loadedSudachiTier: SudachiDictTier = SudachiDictTier.CORE
 
+    @Volatile
+    private var loadedExtraDictSignature: String = ""
+
     private val sudachiFullFile = File(appContext.filesDir, "sudachi_full_dict.tsv")
+    val extraDictManager = ExtraDictManager(appContext)
 
     val mozcBackend: MozcBackend by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        NativeMozcBackend().apply {
+        MozcBackendFactory.create().apply {
             init(File(appContext.filesDir, "mozc_history.tsv"))
             val tier = NormalPrefs(appContext).snapshot().sudachiDictTier
             loadCombinedSystemDictionaries(this, tier)
@@ -83,14 +90,14 @@ class ImeDataRepository private constructor(context: Context) {
     private fun loadCombinedSystemDictionaries(backend: MozcBackend, tier: SudachiDictTier) {
         try {
             val baseJp = appContext.assets.open("mozc_jp_dict.tsv").bufferedReader().use { it.readText() }
-            val jpTsv = if (tier == SudachiDictTier.FULL && sudachiFullFile.exists()) {
-                val extra = sudachiFullFile.bufferedReader().use { it.readText() }
-                if (extra.isNotEmpty()) "$baseJp\n$extra" else baseJp
-            } else {
-                baseJp
-            }
             val enTsv = appContext.assets.open("mozc_en_dict.tsv").bufferedReader().use { it.readText() }
-            backend.loadSystemDictionaries(jpTsv, enTsv)
+            val extraPaths = ArrayList<String>()
+            if (tier == SudachiDictTier.FULL && sudachiFullFile.exists()) {
+                extraPaths.add(sudachiFullFile.absolutePath)
+            }
+            extraPaths.addAll(extraDictManager.getEnabledDictPaths())
+            loadedExtraDictSignature = extraPaths.joinToString("|")
+            backend.loadSystemDictionariesWithFiles(baseJp, enTsv, extraPaths)
         } catch (_: Exception) {
             // Fallback to built-in lexicon if asset files are unavailable
         }
@@ -122,12 +129,59 @@ class ImeDataRepository private constructor(context: Context) {
         scope.launch {
             refreshTextPoolCache()
             val targetTier = NormalPrefs(appContext).snapshot().sudachiDictTier
-            if (isMozcInitialized && targetTier != loadedSudachiTier) {
+            val extraSig = buildString {
+                if (targetTier == SudachiDictTier.FULL && sudachiFullFile.exists()) {
+                    append(sudachiFullFile.absolutePath)
+                }
+                val paths = extraDictManager.getEnabledDictPaths()
+                if (paths.isNotEmpty()) {
+                    if (isNotEmpty()) append('|')
+                    append(paths.joinToString("|"))
+                }
+            }
+            if (isMozcInitialized && (targetTier != loadedSudachiTier || extraSig != loadedExtraDictSignature)) {
                 loadCombinedSystemDictionaries(mozcBackend, targetTier)
                 loadedSudachiTier = targetTier
             }
             pushCustomDictToMozc()
         }
+    }
+
+    fun listExtraDicts(): List<ExtraDictMeta> = extraDictManager.listDicts()
+
+    fun installExtraDict(name: String, inputStream: InputStream): ExtraDictInstallResult {
+        val result = extraDictManager.installFromStream(name, inputStream)
+        if (result.entryCount > 0) {
+            if (isMozcInitialized) {
+                val tier = NormalPrefs(appContext).snapshot().sudachiDictTier
+                loadCombinedSystemDictionaries(mozcBackend, tier)
+                loadedSudachiTier = tier
+            }
+            touchSyncAndBroadcast(ACTION_DICT_CHANGED)
+        }
+        return result
+    }
+
+    fun toggleExtraDict(id: String, enabled: Boolean): List<ExtraDictMeta> {
+        val updated = extraDictManager.setEnabled(id, enabled)
+        if (isMozcInitialized) {
+            val tier = NormalPrefs(appContext).snapshot().sudachiDictTier
+            loadCombinedSystemDictionaries(mozcBackend, tier)
+            loadedSudachiTier = tier
+        }
+        touchSyncAndBroadcast(ACTION_DICT_CHANGED)
+        return updated
+    }
+
+    fun deleteExtraDict(id: String): List<ExtraDictMeta> {
+        val updated = extraDictManager.delete(id)
+        if (isMozcInitialized) {
+            val tier = NormalPrefs(appContext).snapshot().sudachiDictTier
+            loadCombinedSystemDictionaries(mozcBackend, tier)
+            loadedSudachiTier = tier
+        }
+        touchSyncAndBroadcast(ACTION_DICT_CHANGED)
+        return updated
     }
 
     fun installSudachiFullFromStream(inputStream: InputStream): Int {

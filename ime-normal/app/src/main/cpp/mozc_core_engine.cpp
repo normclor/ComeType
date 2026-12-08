@@ -133,36 +133,64 @@ void MozcCoreEngine::sortSystemDictionaries() {
 }
 
 void MozcCoreEngine::loadSystemDictionaries(const std::string& jpTsv, const std::string& enTsv) {
+    loadSystemDictionariesFromFiles(jpTsv, enTsv, {});
+}
+
+void MozcCoreEngine::loadSystemDictionariesFromFiles(
+    const std::string& baseJpTsv,
+    const std::string& enTsv,
+    const std::vector<std::string>& extraJpFilePaths
+) {
     initSystemDictionaries();
-    if (!jpTsv.empty()) {
-        std::unordered_set<std::string> existingJp;
-        existingJp.reserve(systemJpDict_.size() + 65536);
-        for (const auto& e : systemJpDict_) {
-            existingJp.insert(e.reading + "\t" + e.word);
+    std::unordered_set<std::string> existingJp;
+    existingJp.reserve(systemJpDict_.size() + 81920);
+    for (const auto& e : systemJpDict_) {
+        existingJp.insert(e.reading + "\t" + e.word);
+    }
+
+    auto parseJpLine = [&](const std::string& rawLine) {
+        if (systemJpDict_.size() >= MAX_SYSTEM_JP_ENTRIES) return;
+        std::string line = rawLine;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') return;
+        size_t t1 = line.find('\t');
+        if (t1 == std::string::npos) return;
+        size_t t2 = line.find('\t', t1 + 1);
+        std::string reading = line.substr(0, t1);
+        std::string word;
+        int cost = 3000;
+        if (t2 == std::string::npos) {
+            word = line.substr(t1 + 1);
+        } else {
+            word = line.substr(t1 + 1, t2 - t1 - 1);
+            cost = std::atoi(line.substr(t2 + 1).c_str());
         }
-        std::istringstream iss(jpTsv);
+        if (reading.empty() || word.empty()) return;
+        if (existingJp.insert(reading + "\t" + word).second) {
+            systemJpDict_.push_back({std::move(reading), std::move(word), "名詞", cost});
+        }
+    };
+
+    if (!baseJpTsv.empty()) {
+        std::istringstream iss(baseJpTsv);
         std::string line;
         while (std::getline(iss, line)) {
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            if (line.empty() || line[0] == '#') continue;
-            size_t t1 = line.find('\t');
-            if (t1 == std::string::npos) continue;
-            size_t t2 = line.find('\t', t1 + 1);
-            std::string reading = line.substr(0, t1);
-            std::string word;
-            int cost = 3000;
-            if (t2 == std::string::npos) {
-                word = line.substr(t1 + 1);
-            } else {
-                word = line.substr(t1 + 1, t2 - t1 - 1);
-                cost = std::atoi(line.substr(t2 + 1).c_str());
-            }
-            if (reading.empty() || word.empty()) continue;
-            if (existingJp.insert(reading + "\t" + word).second) {
-                systemJpDict_.push_back({std::move(reading), std::move(word), "名詞", cost});
-            }
+            if (systemJpDict_.size() >= MAX_SYSTEM_JP_ENTRIES) break;
+            parseJpLine(line);
         }
     }
+
+    for (const auto& path : extraJpFilePaths) {
+        if (path.empty() || systemJpDict_.size() >= MAX_SYSTEM_JP_ENTRIES) continue;
+        std::ifstream ifs(path);
+        if (!ifs.is_open()) continue;
+        std::string line;
+        while (std::getline(ifs, line)) {
+            if (systemJpDict_.size() >= MAX_SYSTEM_JP_ENTRIES) break;
+            parseJpLine(line);
+        }
+    }
+
     if (!enTsv.empty()) {
         std::unordered_set<std::string> existingEn;
         existingEn.reserve(systemEnDict_.size() + 16384);

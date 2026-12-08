@@ -403,15 +403,18 @@ class NormalPrefs(context: Context) {
 
     private val appContext = context.applicationContext
     private val configFile = File(appContext.filesDir, CONFIG_FILE_NAME)
+    private val configBakFile = File(appContext.filesDir, "$CONFIG_FILE_NAME.bak")
     private val legacyPrefs: SharedPreferences by lazy {
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
     private fun readSnapshotInternal(): NormalPrefsSnapshot {
-        if (configFile.exists()) {
-            try {
-                return deserializeSnapshot(configFile.readText(Charsets.UTF_8))
-            } catch (_: Exception) {
+        for (f in listOf(configFile, configBakFile)) {
+            if (f.exists()) {
+                try {
+                    return deserializeSnapshot(f.readText(Charsets.UTF_8))
+                } catch (_: Exception) {
+                }
             }
         }
         val migrated = NormalPrefsSnapshot(
@@ -444,6 +447,12 @@ class NormalPrefs(context: Context) {
 
     private fun writeAtomic(s: NormalPrefsSnapshot, broadcast: Boolean = true) {
         val json = serializeSnapshot(s)
+        if (configFile.exists()) {
+            try {
+                configFile.copyTo(configBakFile, overwrite = true)
+            } catch (_: Exception) {
+            }
+        }
         val tmp = File(appContext.filesDir, "$CONFIG_FILE_NAME.tmp")
         tmp.writeText(json, Charsets.UTF_8)
         if (!tmp.renameTo(configFile)) {
