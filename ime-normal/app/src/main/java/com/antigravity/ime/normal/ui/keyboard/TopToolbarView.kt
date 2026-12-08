@@ -38,6 +38,8 @@ class TopToolbarView(
         fun onOpenSettings()
         fun onCandidateClicked(index: Int)
         fun onToggleCandidateExpand()
+        fun onCycleProfile()
+        fun onSelectProfile(profileId: String)
     }
 
     private val actionRow = LinearLayout(context).apply {
@@ -62,6 +64,20 @@ class TopToolbarView(
     }
 
     private val expandBtn: TextView
+    private val profilePickerContainer = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        visibility = View.GONE
+    }
+    private val profilePickerScroll = HorizontalScrollView(context).apply {
+        isHorizontalScrollBarEnabled = false
+        layoutParams = LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+    }
+    private val profilePickerStrip = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    private val closeProfilePickerBtn: TextView
 
     private val btnMode = makeToolBtn("Mozc") { callbacks.onToggleImeMode() }
     private val btnKey1OrLang = makeToolBtn("固定") {
@@ -71,6 +87,7 @@ class TopToolbarView(
     private val btnUndo = makeToolBtn("↶") { callbacks.onUndo() }
     private val btnBackspace = makeToolBtn("⌫") { callbacks.onBackspace() }
     private val btnEnter = makeToolBtn("↵") { callbacks.onEnter() }
+    private val btnProfile: TextView
     private val btnSettings = makeToolBtn("⚙") { callbacks.onOpenSettings() }
 
     private var currentMode: ImeMode = ImeMode.GRID
@@ -84,6 +101,9 @@ class TopToolbarView(
     private var lastAlphaPct: Int = -1
     private var lastToolbarMode: ImeMode? = null
     private var lastUltraFast: Boolean? = null
+    private var lastProfileName: String? = null
+    private var currentProfiles: List<Pair<String, String>> = emptyList()
+    private var currentActiveProfileName: String = "デフォルト"
 
     init {
         isSoundEffectsEnabled = false
@@ -92,13 +112,16 @@ class TopToolbarView(
         val heightPx = dp(40)
         layoutParams = ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, heightPx)
 
-        actionRow.addView(btnMode, weightLp(1.1f))
-        actionRow.addView(btnKey1OrLang, weightLp(1.2f))
-        actionRow.addView(btnSpaceTag, weightLp(1.2f))
-        actionRow.addView(btnUndo, weightLp(0.8f))
-        actionRow.addView(btnBackspace, weightLp(0.8f))
-        actionRow.addView(btnEnter, weightLp(0.8f))
-        actionRow.addView(btnSettings, weightLp(0.8f))
+        btnProfile = makeProfileBtn()
+
+        actionRow.addView(btnMode, weightLp(1.0f))
+        actionRow.addView(btnKey1OrLang, weightLp(1.1f))
+        actionRow.addView(btnSpaceTag, weightLp(1.1f))
+        actionRow.addView(btnProfile, weightLp(1.1f))
+        actionRow.addView(btnUndo, weightLp(0.75f))
+        actionRow.addView(btnBackspace, weightLp(0.75f))
+        actionRow.addView(btnEnter, weightLp(0.75f))
+        actionRow.addView(btnSettings, weightLp(0.75f))
         addView(actionRow, LayoutParams(LayoutParams.MATCH_PARENT, heightPx))
 
         candidateScroll.addView(candidateStrip, LayoutParams(LayoutParams.WRAP_CONTENT, heightPx))
@@ -106,6 +129,15 @@ class TopToolbarView(
         candidateContainer.addView(candidateScroll)
         candidateContainer.addView(expandBtn, LinearLayout.LayoutParams(dp(44), heightPx))
         addView(candidateContainer, LayoutParams(LayoutParams.MATCH_PARENT, heightPx))
+
+        profilePickerScroll.addView(profilePickerStrip, LayoutParams(LayoutParams.WRAP_CONTENT, heightPx))
+        closeProfilePickerBtn = makeToolBtn("✕") {
+            profilePickerContainer.visibility = View.GONE
+            actionRow.visibility = View.VISIBLE
+        }
+        profilePickerContainer.addView(profilePickerScroll)
+        profilePickerContainer.addView(closeProfilePickerBtn, LinearLayout.LayoutParams(dp(44), heightPx))
+        addView(profilePickerContainer, LayoutParams(LayoutParams.MATCH_PARENT, heightPx))
     }
 
     fun updateToolbarState(
@@ -116,15 +148,20 @@ class TopToolbarView(
         canUndo: Boolean,
         darkBg: Boolean,
         alphaPercent: Int,
-        ultraFast: Boolean = false
+        ultraFast: Boolean = false,
+        activeProfileName: String = "デフォルト",
+        profiles: List<Pair<String, String>> = emptyList()
     ) {
+        currentProfiles = profiles
+        currentActiveProfileName = activeProfileName
         if (lastToolbarMode == mode &&
             lastKey1Mode == key1Mode &&
             lastJapanese == isJapanese &&
             lastSpaceTag == spaceTag &&
             lastDarkBg == darkBg &&
             lastAlphaPct == alphaPercent &&
-            lastUltraFast == ultraFast
+            lastUltraFast == ultraFast &&
+            lastProfileName == activeProfileName
         ) {
             setUndoEnabled(canUndo)
             return
@@ -136,6 +173,7 @@ class TopToolbarView(
         lastDarkBg = darkBg
         lastAlphaPct = alphaPercent
         lastUltraFast = ultraFast
+        lastProfileName = activeProfileName
 
         currentMode = mode
         isDarkText = !darkBg
@@ -157,9 +195,10 @@ class TopToolbarView(
             btnEnter.visibility = View.GONE
         }
         btnSpaceTag.text = spaceTag
+        btnProfile.text = activeProfileName
 
         val textColor = if (darkBg) Color.WHITE else Color.rgb(20, 20, 24)
-        listOf(btnMode, btnKey1OrLang, btnSpaceTag, btnBackspace, btnEnter, btnSettings, expandBtn).forEach {
+        listOf(btnMode, btnKey1OrLang, btnSpaceTag, btnProfile, btnBackspace, btnEnter, btnSettings, expandBtn, closeProfilePickerBtn).forEach {
             it.setTextColor(textColor)
         }
         lastUndoEnabled = null
@@ -218,6 +257,87 @@ class TopToolbarView(
             candidateStrip.addView(div, LinearLayout.LayoutParams(1, dp(20)))
         }
         candidateScroll.scrollTo(0, 0)
+    }
+
+    private fun makeProfileBtn(): TextView {
+        var longPressed = false
+        val longPressRunnable = Runnable {
+            longPressed = true
+            showProfilePicker()
+        }
+        return TextView(context).apply {
+            text = "デフォルト"
+            textSize = 11f
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(2), 0, dp(2), 0)
+            isSoundEffectsEnabled = false
+            isHapticFeedbackEnabled = false
+            setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        longPressed = false
+                        postDelayed(longPressRunnable, 380L)
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        removeCallbacks(longPressRunnable)
+                        if (!longPressed) {
+                            callbacks.onCycleProfile()
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        removeCallbacks(longPressRunnable)
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+    }
+
+    private fun showProfilePicker() {
+        val list = currentProfiles
+        if (list.isEmpty()) {
+            callbacks.onCycleProfile()
+            return
+        }
+        profilePickerStrip.removeAllViews()
+        val textColor = if (isDarkText) Color.rgb(20, 20, 24) else Color.WHITE
+        val dividerColor = if (isDarkText) Color.argb(60, 0, 0, 0) else Color.argb(80, 255, 255, 255)
+        for ((id, name) in list) {
+            val isActive = (name == currentActiveProfileName)
+            val tv = TextView(context).apply {
+                text = if (isActive) "[$name]" else name
+                textSize = 13f
+                setTextColor(textColor)
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(12), 0, dp(12), 0)
+                isSoundEffectsEnabled = false
+                isHapticFeedbackEnabled = false
+                if (isActive) setTypeface(null, Typeface.BOLD)
+                setOnTouchListener { _, event ->
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                        profilePickerContainer.visibility = View.GONE
+                        actionRow.visibility = View.VISIBLE
+                        callbacks.onSelectProfile(id)
+                        true
+                    } else {
+                        event.actionMasked == MotionEvent.ACTION_UP
+                    }
+                }
+            }
+            profilePickerStrip.addView(tv, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+            val div = View(context).apply { setBackgroundColor(dividerColor) }
+            profilePickerStrip.addView(div, LinearLayout.LayoutParams(1, dp(20)))
+        }
+        actionRow.visibility = View.GONE
+        candidateContainer.visibility = View.GONE
+        profilePickerContainer.visibility = View.VISIBLE
     }
 
     private fun makeToolBtn(initialText: String, onTap: () -> Unit): TextView {

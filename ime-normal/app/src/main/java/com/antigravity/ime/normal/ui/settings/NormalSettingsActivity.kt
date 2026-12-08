@@ -214,6 +214,9 @@ private fun BasicAndSpecialCharsTab(
     var showAutoKaomojiPicker by remember { mutableStateOf(false) }
     var showLicenseDialog by remember { mutableStateOf(false) }
     var showComeTypeLicenseDialog by remember { mutableStateOf(false) }
+    var showCreateProfileDialog by remember { mutableStateOf(false) }
+    var showRenameProfileDialog by remember { mutableStateOf(false) }
+    var profileNameInput by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -237,6 +240,56 @@ private fun BasicAndSpecialCharsTab(
                 }
             ) {
                 Text("2. IMEを切替")
+            }
+        }
+
+        HorizontalDivider()
+        Text(
+            "プロファイル切替・管理（${snap.profiles.size}/${NormalPrefs.MAX_PROFILES}件）",
+            style = MaterialTheme.typography.titleMedium
+        )
+        Text(
+            "キー配置・個別テキスト・背景・特殊文字・自動入力設定をプロファイルごとに保存して切り替えられます",
+            style = MaterialTheme.typography.bodySmall
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            snap.profiles.forEach { profile ->
+                FilterChip(
+                    selected = profile.id == snap.activeProfileId,
+                    onClick = {
+                        prefs.switchProfile(profile.id)
+                        onPrefsChanged()
+                    },
+                    label = { Text(profile.name) }
+                )
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(
+                enabled = snap.profiles.size < NormalPrefs.MAX_PROFILES,
+                onClick = {
+                    profileNameInput = "プロファイル ${snap.profiles.size + 1}"
+                    showCreateProfileDialog = true
+                }
+            ) {
+                Text("複製して新規作成")
+            }
+            OutlinedButton(
+                onClick = {
+                    profileNameInput = snap.activeProfileName
+                    showRenameProfileDialog = true
+                }
+            ) {
+                Text("名前変更")
+            }
+            OutlinedButton(
+                enabled = snap.profiles.size > 1,
+                onClick = {
+                    prefs.deleteProfile(snap.activeProfileId)
+                    onPrefsChanged()
+                }
+            ) {
+                Text("削除")
             }
         }
 
@@ -462,6 +515,56 @@ private fun BasicAndSpecialCharsTab(
                 Text("Mozcライセンス全文を表示")
             }
         }
+    }
+
+    if (showCreateProfileDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateProfileDialog = false },
+            title = { Text("新規プロファイル作成") },
+            text = {
+                OutlinedTextField(
+                    value = profileNameInput,
+                    onValueChange = { profileNameInput = it },
+                    label = { Text("プロファイル名") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val created = prefs.createProfile(profileNameInput, cloneCurrent = true)
+                    if (created != null) onPrefsChanged()
+                    showCreateProfileDialog = false
+                }) { Text("作成") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateProfileDialog = false }) { Text("キャンセル") }
+            }
+        )
+    }
+
+    if (showRenameProfileDialog) {
+        AlertDialog(
+            onDismissRequest = { showRenameProfileDialog = false },
+            title = { Text("プロファイル名を変更") },
+            text = {
+                OutlinedTextField(
+                    value = profileNameInput,
+                    onValueChange = { profileNameInput = it },
+                    label = { Text("新しいプロファイル名") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    prefs.renameProfile(snap.activeProfileId, profileNameInput)
+                    onPrefsChanged()
+                    showRenameProfileDialog = false
+                }) { Text("変更") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameProfileDialog = false }) { Text("キャンセル") }
+            }
+        )
     }
 
     if (showComeTypeLicenseDialog) {

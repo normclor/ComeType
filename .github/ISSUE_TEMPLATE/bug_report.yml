@@ -1,0 +1,66 @@
+name: バグ報告 (Bug Report)
+description: C₀meType / C₀meType Lite の不具合・クラッシュ・表示崩れを報告します
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ご報告ありがとうございます。わかる範囲で以下の項目をご記入ください。
+  - type: dropdown
+    id: channel
+    attributes:
+      label: 利用中のリリース種別
+      options:
+        - LTS版 ([LTS])
+        - ベータ版 ([Beta])
+        - その他 / 自作ビルド
+    validations:
+      required: true
+  - type: dropdown
+    id: edition
+    attributes:
+      label: 対象アプリ
+      options:
+        - C₀meType (通常版 / arm64-v8a または universal)
+        - C₀meType Lite (軽量版)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: バージョン / タグ名
+      placeholder: 例：v1.0.0-lts または v1.1.0-beta.1
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 端末名・Android バージョン
+      placeholder: 例：Pixel 9 / Android 16
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 発生した問題の内容
+      placeholder: どのような不具合が起きたか簡潔に教えてください。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現手順
+      placeholder: |
+        1. 設定画面で〇〇を変更する
+        2. 〇〇アプリの入力欄を開く
+        3. 〇〇キーを押す
+    validations:
+      required: false
+  - type: textarea
+    id: expected
+    attributes:
+      label: 本来期待される動作
+      placeholder: 本来どう動いてほしいかを記入してください。
+    validations:
+      required: false

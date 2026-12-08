@@ -12,6 +12,7 @@ import com.antigravity.ime.normal.core.GridCellRole
 import com.antigravity.ime.normal.core.GridHitTester
 import com.antigravity.ime.normal.core.ImeMode
 import com.antigravity.ime.normal.core.InputFieldClassifier
+import com.antigravity.ime.normal.core.KeyboardProfile
 import com.antigravity.ime.normal.core.Key1Mode
 import com.antigravity.ime.normal.core.NormalPrefs
 import com.antigravity.ime.normal.core.NormalPrefsSnapshot
@@ -295,7 +296,8 @@ class NormalImeCoreTest {
             autoCustomRandomLines = listOf("候補A", "候補B")
         )
         val restored = NormalPrefs.deserializeSnapshot(NormalPrefs.serializeSnapshot(orig))
-        assertEquals(orig, restored)
+        val expected = orig.copy(profiles = listOf(NormalPrefs.snapshotToProfile(orig, "default", "デフォルト")))
+        assertEquals(expected, restored)
     }
 
     @Test
@@ -395,5 +397,54 @@ class NormalImeCoreTest {
 
         val symRows = QwertyHitTester.buildRows(isJapanese = false, isSymbolLayer = true, isShifted = false)
         assertEquals("1", QwertyHitTester.resolveKey(10f, 10f, 1000, 400, symRows)?.label)
+    }
+
+    @Test
+    fun keyboardProfileSerializationAndSwitchingRoundTrip() {
+        val p1 = KeyboardProfile(
+            id = "p1",
+            name = "IRIAM",
+            gridRows = 4,
+            gridCols = 6,
+            perKeyTexts = List(GridHitTester.MAX_TOTAL_CELLS) { idx -> if (idx == 0) "わこつ！" else "" }
+        )
+        val p2 = KeyboardProfile(
+            id = "p2",
+            name = "YouTube",
+            gridRows = 5,
+            gridCols = 9,
+            ultraFastRenderMode = true
+        )
+        val snap = NormalPrefsSnapshot(
+            lastImeMode = com.antigravity.ime.normal.core.ImeMode.GRID,
+            lastMozcJapanese = true,
+            key1Mode = com.antigravity.ime.normal.core.Key1Mode.FIXED,
+            fixedItemId = -1L,
+            avoidConsecutiveDuplicate = false,
+            newlinePresetId = SpecialCharConfig.NewlinePreset.U2029.id,
+            customNewlineSpec = "\\u2029",
+            whitespacePresetId = SpecialCharConfig.WhitespacePreset.SPACE_ZWNJ.id,
+            customWhitespaceSpec = "\\u0020\\u200C",
+            allowSearchAction = false,
+            learningEnabled = true,
+            backgroundType = com.antigravity.ime.normal.core.BackgroundType.DARK,
+            backgroundMediaPath = null,
+            keyAlphaPercent = 78,
+            heightPortraitDp = 250,
+            heightLandscapeDp = 170,
+            activeProfileId = "p1",
+            profiles = listOf(p1, p2)
+        )
+        val json = NormalPrefs.serializeSnapshot(snap)
+        val restored = NormalPrefs.deserializeSnapshot(json)
+        assertEquals(2, restored.profiles.size)
+        assertEquals("p1", restored.activeProfileId)
+        assertEquals("IRIAM", restored.activeProfileName)
+
+        val switched = NormalPrefs.applyProfileToSnapshot(restored, restored.profiles[1])
+        assertEquals("p2", switched.activeProfileId)
+        assertEquals(5, switched.gridRows)
+        assertEquals(9, switched.gridCols)
+        assertTrue(switched.ultraFastRenderMode)
     }
 }

@@ -56,6 +56,26 @@ enum class SudachiDictTier(val id: String) {
     }
 }
 
+data class KeyboardProfile(
+    val id: String,
+    val name: String,
+    val gridRows: Int = GridHitTester.ROWS,
+    val gridCols: Int = GridHitTester.COLS,
+    val cellRoles: List<GridCellRole> = GridHitTester.defaultRoles(GridHitTester.ROWS, GridHitTester.COLS),
+    val perKeyTexts: List<String> = List(GridHitTester.MAX_TOTAL_CELLS) { "" },
+    val backgroundType: BackgroundType = BackgroundType.DARK,
+    val backgroundMediaPath: String? = null,
+    val keyAlphaPercent: Int = 78,
+    val ultraFastRenderMode: Boolean = false,
+    val newlinePresetId: String = SpecialCharConfig.NewlinePreset.U2029.id,
+    val customNewlineSpec: String = "\\u2029",
+    val whitespacePresetId: String = SpecialCharConfig.WhitespacePreset.SPACE_ZWNJ.id,
+    val customWhitespaceSpec: String = "\\u0020\\u200C",
+    val autoInputMode: AutoInputMode = AutoInputMode.FIXED,
+    val autoFixedText: String = "",
+    val autoCustomRandomLines: List<String> = emptyList()
+)
+
 data class NormalPrefsSnapshot(
     val lastImeMode: ImeMode,
     val lastMozcJapanese: Boolean,
@@ -83,8 +103,13 @@ data class NormalPrefsSnapshot(
     val autoFixedText: String = "",
     val autoCustomRandomLines: List<String> = emptyList(),
     val sudachiDictTier: SudachiDictTier = SudachiDictTier.CORE,
-    val sudachiFullEntryCount: Int = 0
+    val sudachiFullEntryCount: Int = 0,
+    val activeProfileId: String = "default",
+    val profiles: List<KeyboardProfile> = emptyList()
 ) {
+    val activeProfileName: String
+        get() = profiles.firstOrNull { it.id == activeProfileId }?.name ?: "デフォルト"
+
     val resolvedNewline: String
         get() = SpecialCharConfig.resolveNewline(newlinePresetId, customNewlineSpec)
 
@@ -131,7 +156,129 @@ class NormalPrefs(context: Context) {
         private const val KEY_AUTO_RANDOM_LINES = "auto_custom_random_lines"
         private const val KEY_SUDACHI_TIER = "sudachi_dict_tier"
         private const val KEY_SUDACHI_FULL_COUNT = "sudachi_full_count"
+        private const val KEY_ACTIVE_PROFILE_ID = "active_profile_id"
+        private const val KEY_PROFILES = "profiles"
+        const val MAX_PROFILES = 10
         private fun perKeySlot(cellIndex: Int): String = "per_key_text_$cellIndex"
+
+        fun snapshotToProfile(s: NormalPrefsSnapshot, id: String, name: String): KeyboardProfile {
+            return KeyboardProfile(
+                id = id,
+                name = name,
+                gridRows = s.gridRows,
+                gridCols = s.gridCols,
+                cellRoles = s.cellRoles,
+                perKeyTexts = s.perKeyTexts,
+                backgroundType = s.backgroundType,
+                backgroundMediaPath = s.backgroundMediaPath,
+                keyAlphaPercent = s.keyAlphaPercent,
+                ultraFastRenderMode = s.ultraFastRenderMode,
+                newlinePresetId = s.newlinePresetId,
+                customNewlineSpec = s.customNewlineSpec,
+                whitespacePresetId = s.whitespacePresetId,
+                customWhitespaceSpec = s.customWhitespaceSpec,
+                autoInputMode = s.autoInputMode,
+                autoFixedText = s.autoFixedText,
+                autoCustomRandomLines = s.autoCustomRandomLines
+            )
+        }
+
+        fun applyProfileToSnapshot(s: NormalPrefsSnapshot, p: KeyboardProfile): NormalPrefsSnapshot {
+            return s.copy(
+                activeProfileId = p.id,
+                gridRows = p.gridRows,
+                gridCols = p.gridCols,
+                cellRoles = p.cellRoles,
+                perKeyTexts = p.perKeyTexts,
+                backgroundType = p.backgroundType,
+                backgroundMediaPath = p.backgroundMediaPath,
+                keyAlphaPercent = p.keyAlphaPercent,
+                ultraFastRenderMode = p.ultraFastRenderMode,
+                newlinePresetId = p.newlinePresetId,
+                customNewlineSpec = p.customNewlineSpec,
+                whitespacePresetId = p.whitespacePresetId,
+                customWhitespaceSpec = p.customWhitespaceSpec,
+                autoInputMode = p.autoInputMode,
+                autoFixedText = p.autoFixedText,
+                autoCustomRandomLines = p.autoCustomRandomLines
+            )
+        }
+
+        private fun serializeProfile(p: KeyboardProfile): JSONObject {
+            val obj = JSONObject()
+            obj.put("id", p.id)
+            obj.put("name", p.name)
+            obj.put(KEY_GRID_ROWS, p.gridRows.coerceIn(GridHitTester.MIN_ROWS, GridHitTester.MAX_ROWS))
+            obj.put(KEY_GRID_COLS, p.gridCols.coerceIn(GridHitTester.MIN_COLS, GridHitTester.MAX_COLS))
+            val roleArr = JSONArray()
+            for (i in 0 until GridHitTester.MAX_TOTAL_CELLS) {
+                roleArr.put((p.cellRoles.getOrNull(i) ?: GridCellRole.KEY1).id)
+            }
+            obj.put(KEY_CELL_ROLES, roleArr)
+            val pk = JSONArray()
+            for (i in 0 until GridHitTester.MAX_TOTAL_CELLS) {
+                pk.put(p.perKeyTexts.getOrElse(i) { "" })
+            }
+            obj.put("perKeyTexts", pk)
+            obj.put(KEY_BG_TYPE, p.backgroundType.id)
+            obj.put(KEY_BG_PATH, p.backgroundMediaPath ?: JSONObject.NULL)
+            obj.put(KEY_KEY_ALPHA, p.keyAlphaPercent.coerceIn(0, 100))
+            obj.put(KEY_ULTRA_FAST, p.ultraFastRenderMode)
+            obj.put(KEY_NEWLINE_PRESET, p.newlinePresetId)
+            obj.put(KEY_NEWLINE_CUSTOM, p.customNewlineSpec)
+            obj.put(KEY_SPACE_PRESET, p.whitespacePresetId)
+            obj.put(KEY_SPACE_CUSTOM, p.customWhitespaceSpec)
+            obj.put(KEY_AUTO_MODE, p.autoInputMode.id)
+            obj.put(KEY_AUTO_FIXED, p.autoFixedText)
+            val autoLines = JSONArray()
+            for (line in p.autoCustomRandomLines) {
+                if (line.isNotEmpty()) autoLines.put(line)
+            }
+            obj.put(KEY_AUTO_RANDOM_LINES, autoLines)
+            return obj
+        }
+
+        private fun deserializeProfile(obj: JSONObject, fallbackIndex: Int): KeyboardProfile {
+            val rows = obj.optInt(KEY_GRID_ROWS, GridHitTester.ROWS)
+                .coerceIn(GridHitTester.MIN_ROWS, GridHitTester.MAX_ROWS)
+            val cols = obj.optInt(KEY_GRID_COLS, GridHitTester.COLS)
+                .coerceIn(GridHitTester.MIN_COLS, GridHitTester.MAX_COLS)
+            val roleArr = obj.optJSONArray(KEY_CELL_ROLES)
+            val defaults = GridHitTester.defaultRoles(rows, cols)
+            val cellRoles = List(GridHitTester.MAX_TOTAL_CELLS) { idx ->
+                if (roleArr != null && idx < roleArr.length()) {
+                    GridCellRole.fromId(roleArr.optString(idx, GridCellRole.KEY1.id))
+                } else defaults[idx]
+            }
+            val pkArr = obj.optJSONArray("perKeyTexts")
+            val perKey = List(GridHitTester.MAX_TOTAL_CELLS) { idx ->
+                if (pkArr != null && idx < pkArr.length()) pkArr.optString(idx, "") else ""
+            }
+            val autoArr = obj.optJSONArray(KEY_AUTO_RANDOM_LINES)
+            val autoLines = if (autoArr != null) {
+                List(autoArr.length()) { idx -> autoArr.optString(idx, "") }.filter { it.isNotEmpty() }
+            } else emptyList()
+            val bgPath = if (obj.isNull(KEY_BG_PATH)) null else obj.optString(KEY_BG_PATH, "").ifEmpty { null }
+            return KeyboardProfile(
+                id = obj.optString("id", "p_$fallbackIndex").ifBlank { "p_$fallbackIndex" },
+                name = obj.optString("name", "プロファイル ${fallbackIndex + 1}").ifBlank { "プロファイル ${fallbackIndex + 1}" },
+                gridRows = rows,
+                gridCols = cols,
+                cellRoles = cellRoles,
+                perKeyTexts = perKey,
+                backgroundType = BackgroundType.fromId(obj.optString(KEY_BG_TYPE, BackgroundType.DARK.id)),
+                backgroundMediaPath = bgPath,
+                keyAlphaPercent = obj.optInt(KEY_KEY_ALPHA, 78).coerceIn(0, 100),
+                ultraFastRenderMode = obj.optBoolean(KEY_ULTRA_FAST, false),
+                newlinePresetId = obj.optString(KEY_NEWLINE_PRESET, SpecialCharConfig.NewlinePreset.U2029.id),
+                customNewlineSpec = obj.optString(KEY_NEWLINE_CUSTOM, "\\u2029"),
+                whitespacePresetId = obj.optString(KEY_SPACE_PRESET, SpecialCharConfig.WhitespacePreset.SPACE_ZWNJ.id),
+                customWhitespaceSpec = obj.optString(KEY_SPACE_CUSTOM, "\\u0020\\u200C"),
+                autoInputMode = AutoInputMode.fromId(obj.optString(KEY_AUTO_MODE, AutoInputMode.FIXED.id)),
+                autoFixedText = obj.optString(KEY_AUTO_FIXED, ""),
+                autoCustomRandomLines = autoLines
+            )
+        }
 
         fun serializeSnapshot(s: NormalPrefsSnapshot): String {
             val root = JSONObject()
@@ -174,6 +321,12 @@ class NormalPrefs(context: Context) {
             root.put(KEY_AUTO_RANDOM_LINES, autoLines)
             root.put(KEY_SUDACHI_TIER, s.sudachiDictTier.id)
             root.put(KEY_SUDACHI_FULL_COUNT, s.sudachiFullEntryCount.coerceAtLeast(0))
+            root.put(KEY_ACTIVE_PROFILE_ID, s.activeProfileId)
+            val profArr = JSONArray()
+            for (p in s.profiles.take(MAX_PROFILES)) {
+                profArr.put(serializeProfile(p))
+            }
+            root.put(KEY_PROFILES, profArr)
             return root.toString()
         }
 
@@ -201,7 +354,7 @@ class NormalPrefs(context: Context) {
             val autoLines = if (autoArr != null) {
                 List(autoArr.length()) { idx -> autoArr.optString(idx, "") }.filter { it.isNotEmpty() }
             } else emptyList()
-            return NormalPrefsSnapshot(
+            val baseSnap = NormalPrefsSnapshot(
                 lastImeMode = ImeMode.fromId(root.optString(KEY_IME_MODE, ImeMode.GRID.id)),
                 lastMozcJapanese = root.optBoolean(KEY_MOZC_JP, true),
                 key1Mode = Key1Mode.fromId(root.optString(KEY_KEY1_MODE, Key1Mode.FIXED.id)),
@@ -230,6 +383,17 @@ class NormalPrefs(context: Context) {
                 sudachiDictTier = SudachiDictTier.fromId(root.optString(KEY_SUDACHI_TIER, SudachiDictTier.CORE.id)),
                 sudachiFullEntryCount = root.optInt(KEY_SUDACHI_FULL_COUNT, 0).coerceAtLeast(0)
             )
+            val profArr = root.optJSONArray(KEY_PROFILES)
+            val loadedProfiles = if (profArr != null && profArr.length() > 0) {
+                List(profArr.length().coerceAtMost(MAX_PROFILES)) { idx ->
+                    deserializeProfile(profArr.getJSONObject(idx), idx)
+                }
+            } else {
+                listOf(snapshotToProfile(baseSnap, "default", "デフォルト"))
+            }
+            val rawActiveId = root.optString(KEY_ACTIVE_PROFILE_ID, loadedProfiles.first().id)
+            val activeId = if (loadedProfiles.any { it.id == rawActiveId }) rawActiveId else loadedProfiles.first().id
+            return baseSnap.copy(activeProfileId = activeId, profiles = loadedProfiles)
         }
     }
 
@@ -289,8 +453,28 @@ class NormalPrefs(context: Context) {
         }
     }
 
-    private inline fun mutate(broadcast: Boolean = true, block: (NormalPrefsSnapshot) -> NormalPrefsSnapshot) {
-        val updated = block(readSnapshotInternal())
+    private inline fun mutate(
+        broadcast: Boolean = true,
+        syncActiveProfile: Boolean = true,
+        block: (NormalPrefsSnapshot) -> NormalPrefsSnapshot
+    ) {
+        var updated = block(readSnapshotInternal())
+        if (syncActiveProfile) {
+            val baseProfiles = if (updated.profiles.isEmpty()) {
+                listOf(snapshotToProfile(updated, "default", "デフォルト"))
+            } else {
+                updated.profiles
+            }
+            val activeId = if (baseProfiles.any { it.id == updated.activeProfileId }) {
+                updated.activeProfileId
+            } else {
+                baseProfiles.first().id
+            }
+            val syncedProfiles = baseProfiles.map { p ->
+                if (p.id == activeId) snapshotToProfile(updated, p.id, p.name) else p
+            }
+            updated = updated.copy(activeProfileId = activeId, profiles = syncedProfiles)
+        }
         writeAtomic(updated, broadcast = broadcast)
     }
 
@@ -411,5 +595,64 @@ class NormalPrefs(context: Context) {
     }
     fun setSudachiDictTier(tier: SudachiDictTier, entryCount: Int) = mutate {
         it.copy(sudachiDictTier = tier, sudachiFullEntryCount = entryCount.coerceAtLeast(0))
+    }
+
+    fun switchProfile(profileId: String) = mutate(syncActiveProfile = false) { s ->
+        val target = s.profiles.firstOrNull { it.id == profileId } ?: return@mutate s
+        applyProfileToSnapshot(s, target)
+    }
+
+    fun cycleNextProfile() = mutate(syncActiveProfile = false) { s ->
+        if (s.profiles.size <= 1) return@mutate s
+        val idx = s.profiles.indexOfFirst { it.id == s.activeProfileId }
+        val next = s.profiles[(idx + 1) % s.profiles.size]
+        applyProfileToSnapshot(s, next)
+    }
+
+    fun createProfile(name: String, cloneCurrent: Boolean = true): String? {
+        val trimmed = name.trim().ifEmpty { return null }
+        var createdId: String? = null
+        mutate(syncActiveProfile = false) { s ->
+            val currentList = if (s.profiles.isEmpty()) {
+                listOf(snapshotToProfile(s, "default", "デフォルト"))
+            } else {
+                s.profiles
+            }
+            if (currentList.size >= MAX_PROFILES) return@mutate s
+            val newId = "p_${System.currentTimeMillis()}_${currentList.size}"
+            val newProf = if (cloneCurrent) {
+                snapshotToProfile(s, newId, trimmed)
+            } else {
+                KeyboardProfile(id = newId, name = trimmed)
+            }
+            createdId = newId
+            val nextList = currentList + newProf
+            applyProfileToSnapshot(s.copy(profiles = nextList), newProf)
+        }
+        return createdId
+    }
+
+    fun renameProfile(profileId: String, newName: String) {
+        val trimmed = newName.trim().ifEmpty { return }
+        mutate(syncActiveProfile = false) { s ->
+            val next = s.profiles.map { p ->
+                if (p.id == profileId) p.copy(name = trimmed) else p
+            }
+            s.copy(profiles = next)
+        }
+    }
+
+    fun deleteProfile(profileId: String) {
+        mutate(syncActiveProfile = false) { s ->
+            if (s.profiles.size <= 1) return@mutate s
+            val remaining = s.profiles.filterNot { it.id == profileId }
+            if (remaining.isEmpty()) return@mutate s
+            val nextSnap = s.copy(profiles = remaining)
+            if (s.activeProfileId == profileId) {
+                applyProfileToSnapshot(nextSnap, remaining.first())
+            } else {
+                nextSnap
+            }
+        }
     }
 }

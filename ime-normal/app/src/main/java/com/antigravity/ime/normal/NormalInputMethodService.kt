@@ -239,6 +239,18 @@ class NormalInputMethodService : InputMethodService() {
                 candidateExpanded = !candidateExpanded
                 refreshCandidateOverlay()
             }
+
+            override fun onCycleProfile() {
+                prefs.cycleNextProfile()
+                snap = prefs.snapshot()
+                applyAllUiState()
+            }
+
+            override fun onSelectProfile(profileId: String) {
+                prefs.switchProfile(profileId)
+                snap = prefs.snapshot()
+                applyAllUiState()
+            }
         })
 
         val keyArea = FrameLayout(this).apply {
@@ -513,7 +525,9 @@ class NormalInputMethodService : InputMethodService() {
             canUndo = undoTracker.canUndo(),
             darkBg = darkBg,
             alphaPercent = s.keyAlphaPercent,
-            ultraFast = ultraFast
+            ultraFast = ultraFast,
+            activeProfileName = s.activeProfileName,
+            profiles = s.profiles.map { it.id to it.name }
         )
         refreshCandidateBar()
         updateBottomSpacerHeight()

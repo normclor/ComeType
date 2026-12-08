@@ -24,6 +24,12 @@
 
 - **NormC₀lor**
 
+## バグ報告・不具合連絡
+
+不具合や表示崩れを見つけた場合は、GitHub の [Issues（バグ報告フォーム）](https://github.com/normclor/ComeType/issues/new/choose) からご報告ください。
+
+- **利用中のチャネル（LTS版 / ベータ版）**・**バージョン**・**端末 / Android バージョン**・**再現手順** をあわせて記載いただくと調査がスムーズです。
+
 ## ライセンス
 
 **All Rights Reserved** — 詳細は [LICENSE](LICENSE) をご確認ください。
