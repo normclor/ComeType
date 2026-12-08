@@ -18,3 +18,9 @@ keystore/
 dist/*.apk
 dist/*.tsv.gz
 
+# Agent / internal specs (keep local only)
+SPEC.md
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+
