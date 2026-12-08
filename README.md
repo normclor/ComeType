@@ -2,10 +2,19 @@
 
 **C₀meType** は、コメント入力や高速連打・定型文・顔文字入力を快適に行うために作られた Android 向けカスタムキーボードです。
 
+## ダウンロード（GitHub Releases）
+
+最新の APK および拡張辞書は [GitHub Releases](https://github.com/normclor/ComeType/releases) からダウンロードできます。
+
+- **LTS版（`[LTS]` / Long Term Support）**  
+  安定動作を重視した長期サポート版です。通常利用には LTS 版を推奨します。
+- **ベータ版（`[Beta]` / Pre-release）**  
+  新機能や改善をいち早く試せる先行テスト版です。
+
 ## エディション
 
 - **C₀meType（通常版）**  
-  通常入力と定型文・顔文字入力を両立したスタンダード版です。キー配置や背景を自分好みにカスタマイズしながら、素早いコメント入力ができます。
+  通常入力と定型文・顔文字入力を両立したスタンダード版です。キー配置や背景を自分好みにカスタマイズしながら、素早いコメント入力ができます。標準で **SudachiDict Core** を内蔵しており、設定画面から別配布の **SudachiDict Full**（`ComeType-SudachiDict-Full.tsv.gz`）を追加導入することも可能です。
 - **C₀meType Lite（軽量版）**  
   シンプルさと軽快な動作に特化した軽量版です。登録したフレーズを素早く連打・入力したい用途に向いています。
 - **自動入力モード（C₀meType Auto / C₀meType Lite Auto）**  
@@ -21,4 +30,4 @@
 
 - 本ソフトウェアの **AI・機械学習への利用（学習・データセット化・解析等）** は一切禁止しています。
 - 本ソフトウェアの **再配布・転載・APKの再アップロード・改変物の配布など、ありとあらゆる二次配布** は一切禁止しています。
-- サードパーティコンポーネント（Mozc）のライセンスについては [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) をご覧ください。
+- サードパーティコンポーネント（Mozc / SudachiDict 等）のライセンスについては [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) をご覧ください。

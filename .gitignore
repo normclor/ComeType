@@ -16,4 +16,5 @@ keystore/
 *.jks
 *.keystore
 dist/*.apk
+dist/*.tsv.gz
 

@@ -47,6 +47,15 @@ enum class AutoInputMode(val id: String, val label: String) {
     }
 }
 
+enum class SudachiDictTier(val id: String) {
+    CORE("core"),
+    FULL("full");
+
+    companion object {
+        fun fromId(id: String?): SudachiDictTier = entries.firstOrNull { it.id == id } ?: CORE
+    }
+}
+
 data class NormalPrefsSnapshot(
     val lastImeMode: ImeMode,
     val lastMozcJapanese: Boolean,
@@ -72,7 +81,9 @@ data class NormalPrefsSnapshot(
     val perKeyTexts: List<String> = List(GridHitTester.MAX_TOTAL_CELLS) { "" },
     val autoInputMode: AutoInputMode = AutoInputMode.FIXED,
     val autoFixedText: String = "",
-    val autoCustomRandomLines: List<String> = emptyList()
+    val autoCustomRandomLines: List<String> = emptyList(),
+    val sudachiDictTier: SudachiDictTier = SudachiDictTier.CORE,
+    val sudachiFullEntryCount: Int = 0
 ) {
     val resolvedNewline: String
         get() = SpecialCharConfig.resolveNewline(newlinePresetId, customNewlineSpec)
@@ -118,6 +129,8 @@ class NormalPrefs(context: Context) {
         private const val KEY_AUTO_MODE = "auto_input_mode"
         private const val KEY_AUTO_FIXED = "auto_fixed_text"
         private const val KEY_AUTO_RANDOM_LINES = "auto_custom_random_lines"
+        private const val KEY_SUDACHI_TIER = "sudachi_dict_tier"
+        private const val KEY_SUDACHI_FULL_COUNT = "sudachi_full_count"
         private fun perKeySlot(cellIndex: Int): String = "per_key_text_$cellIndex"
 
         fun serializeSnapshot(s: NormalPrefsSnapshot): String {
@@ -159,6 +172,8 @@ class NormalPrefs(context: Context) {
                 if (line.isNotEmpty()) autoLines.put(line)
             }
             root.put(KEY_AUTO_RANDOM_LINES, autoLines)
+            root.put(KEY_SUDACHI_TIER, s.sudachiDictTier.id)
+            root.put(KEY_SUDACHI_FULL_COUNT, s.sudachiFullEntryCount.coerceAtLeast(0))
             return root.toString()
         }
 
@@ -211,7 +226,9 @@ class NormalPrefs(context: Context) {
                 perKeyTexts = perKey,
                 autoInputMode = AutoInputMode.fromId(root.optString(KEY_AUTO_MODE, AutoInputMode.FIXED.id)),
                 autoFixedText = root.optString(KEY_AUTO_FIXED, ""),
-                autoCustomRandomLines = autoLines
+                autoCustomRandomLines = autoLines,
+                sudachiDictTier = SudachiDictTier.fromId(root.optString(KEY_SUDACHI_TIER, SudachiDictTier.CORE.id)),
+                sudachiFullEntryCount = root.optInt(KEY_SUDACHI_FULL_COUNT, 0).coerceAtLeast(0)
             )
         }
     }
@@ -391,5 +408,8 @@ class NormalPrefs(context: Context) {
     }
     fun setAutoCustomRandomLines(lines: List<String>) = mutate {
         it.copy(autoCustomRandomLines = lines.filter { l -> l.isNotEmpty() })
+    }
+    fun setSudachiDictTier(tier: SudachiDictTier, entryCount: Int) = mutate {
+        it.copy(sudachiDictTier = tier, sudachiFullEntryCount = entryCount.coerceAtLeast(0))
     }
 }

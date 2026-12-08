@@ -445,7 +445,7 @@ private fun BasicAndSpecialCharsTab(
         HorizontalDivider()
         Text("アプリ情報・ライセンス", style = MaterialTheme.typography.titleMedium)
         Text(
-            "アプリ名: C₀meType\n作成者: NormC₀lor\nライセンス: All Rights Reserved（AI学習・再配布・二次配布の一切を禁止）\nサードパーティ: Mozc License (BSD 3-Clause License)",
+            "アプリ名: C₀meType\n作成者: NormC₀lor\nライセンス: All Rights Reserved（AI学習・再配布・二次配布の一切を禁止）\nサードパーティ: Mozc License (BSD 3-Clause) / SudachiDict (Apache-2.0)",
             style = MaterialTheme.typography.bodyMedium
         )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -841,6 +841,26 @@ private fun MozcAndDictTab(
         }
     }
 
+    val sudachiFullLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            onMessage("SudachiDict Full を読み込み中...")
+            val count = withContext(Dispatchers.IO) {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    repository.installSudachiFullFromStream(stream)
+                } ?: 0
+            }
+            onPrefsChanged()
+            if (count > 0) {
+                onMessage("SudachiDict Full を導入しました（+$count 語）")
+            } else {
+                onMessage("有効な辞書データが見つかりませんでした")
+            }
+        }
+    }
+
     val filtered = remember(entries, searchQuery, sortByReading) {
         val q = searchQuery.trim()
         val list = if (q.isEmpty()) entries else {
@@ -880,6 +900,40 @@ private fun MozcAndDictTab(
             OutlinedButton(onClick = { exportTsvLauncher.launch("mozc_user_dict.tsv") }) { Text("TSV書出") }
             OutlinedButton(onClick = { importTsvLauncher.launch(arrayOf("text/*", "*/*")) }) {
                 Text("外部辞書読込 (Gboard/MS-IME/SKK)")
+            }
+        }
+
+        HorizontalDivider()
+        Text("SudachiDict 辞書エディション（Core / Full）", fontWeight = FontWeight.Bold)
+        Text(
+            if (snap.sudachiDictTier == com.antigravity.ime.normal.core.SudachiDictTier.FULL) {
+                "現在: SudachiDict Full（拡張辞書有効: +${snap.sudachiFullEntryCount}語）"
+            } else {
+                "現在: SudachiDict Core（標準内蔵）"
+            },
+            style = MaterialTheme.typography.bodySmall
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Button(onClick = { sudachiFullLauncher.launch(arrayOf("*/*")) }) {
+                Text("SudachiDict Full を導入 (.tsv.gz / .tsv)", fontSize = 12.sp)
+            }
+            OutlinedButton(onClick = {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/normclor/ComeType/releases"))
+                context.startActivity(intent)
+            }) {
+                Text("GitHub Releases から Full 辞書を取得", fontSize = 12.sp)
+            }
+            OutlinedButton(
+                enabled = snap.sudachiDictTier == com.antigravity.ime.normal.core.SudachiDictTier.FULL,
+                onClick = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { repository.revertToSudachiCore() }
+                        onPrefsChanged()
+                        onMessage("SudachiDict Core（標準）に戻しました")
+                    }
+                }
+            ) {
+                Text("Core に戻す", fontSize = 12.sp)
             }
         }
 

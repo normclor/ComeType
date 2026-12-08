@@ -2,6 +2,8 @@ package com.antigravity.ime.normal.data
 
 import android.content.Context
 import android.content.Intent
+import com.antigravity.ime.normal.core.NormalPrefs
+import com.antigravity.ime.normal.core.SudachiDictTier
 import com.antigravity.ime.normal.mozc.MozcBackend
 import com.antigravity.ime.normal.mozc.NativeMozcBackend
 import kotlinx.coroutines.CoroutineScope
@@ -9,8 +11,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import java.io.BufferedInputStream
 import java.io.File
+import java.io.InputStream
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.GZIPInputStream
 
 data class TextPoolSnapshot(
     val allItems: List<TextPoolItemEntity> = emptyList(),
@@ -59,18 +64,35 @@ class ImeDataRepository private constructor(context: Context) {
     @Volatile
     private var pendingLearningEnabled: Boolean = true
 
+    @Volatile
+    private var loadedSudachiTier: SudachiDictTier = SudachiDictTier.CORE
+
+    private val sudachiFullFile = File(appContext.filesDir, "sudachi_full_dict.tsv")
+
     val mozcBackend: MozcBackend by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         NativeMozcBackend().apply {
             init(File(appContext.filesDir, "mozc_history.tsv"))
-            try {
-                val jpTsv = appContext.assets.open("mozc_jp_dict.tsv").bufferedReader().use { it.readText() }
-                val enTsv = appContext.assets.open("mozc_en_dict.tsv").bufferedReader().use { it.readText() }
-                loadSystemDictionaries(jpTsv, enTsv)
-            } catch (_: Exception) {
-                // Fallback to built-in lexicon if asset files are unavailable
-            }
+            val tier = NormalPrefs(appContext).snapshot().sudachiDictTier
+            loadCombinedSystemDictionaries(this, tier)
+            loadedSudachiTier = tier
             setLearningEnabled(pendingLearningEnabled)
             isMozcInitialized = true
+        }
+    }
+
+    private fun loadCombinedSystemDictionaries(backend: MozcBackend, tier: SudachiDictTier) {
+        try {
+            val baseJp = appContext.assets.open("mozc_jp_dict.tsv").bufferedReader().use { it.readText() }
+            val jpTsv = if (tier == SudachiDictTier.FULL && sudachiFullFile.exists()) {
+                val extra = sudachiFullFile.bufferedReader().use { it.readText() }
+                if (extra.isNotEmpty()) "$baseJp\n$extra" else baseJp
+            } else {
+                baseJp
+            }
+            val enTsv = appContext.assets.open("mozc_en_dict.tsv").bufferedReader().use { it.readText() }
+            backend.loadSystemDictionaries(jpTsv, enTsv)
+        } catch (_: Exception) {
+            // Fallback to built-in lexicon if asset files are unavailable
         }
     }
 
@@ -99,8 +121,68 @@ class ImeDataRepository private constructor(context: Context) {
     fun refreshAsyncFromSync() {
         scope.launch {
             refreshTextPoolCache()
+            val targetTier = NormalPrefs(appContext).snapshot().sudachiDictTier
+            if (isMozcInitialized && targetTier != loadedSudachiTier) {
+                loadCombinedSystemDictionaries(mozcBackend, targetTier)
+                loadedSudachiTier = targetTier
+            }
             pushCustomDictToMozc()
         }
+    }
+
+    fun installSudachiFullFromStream(inputStream: InputStream): Int {
+        val buffered = BufferedInputStream(inputStream)
+        buffered.mark(4)
+        val b0 = buffered.read()
+        val b1 = buffered.read()
+        buffered.reset()
+        val textStream: InputStream = if (b0 == 0x1F && b1 == 0x8B) {
+            GZIPInputStream(buffered)
+        } else {
+            buffered
+        }
+        val tmpFile = File(appContext.filesDir, "sudachi_full_dict.tsv.tmp")
+        var count = 0
+        textStream.bufferedReader(Charsets.UTF_8).use { reader ->
+            tmpFile.bufferedWriter(Charsets.UTF_8).use { writer ->
+                reader.lineSequence().forEach { raw ->
+                    val line = raw.trimEnd('\r')
+                    if (line.isNotEmpty() && !line.startsWith("#") && line.contains('\t')) {
+                        writer.write(line)
+                        writer.newLine()
+                        count++
+                    }
+                }
+            }
+        }
+        if (count == 0) {
+            tmpFile.delete()
+            return 0
+        }
+        if (sudachiFullFile.exists()) sudachiFullFile.delete()
+        if (!tmpFile.renameTo(sudachiFullFile)) {
+            tmpFile.copyTo(sudachiFullFile, overwrite = true)
+            tmpFile.delete()
+        }
+        NormalPrefs(appContext).setSudachiDictTier(SudachiDictTier.FULL, count)
+        if (isMozcInitialized) {
+            loadCombinedSystemDictionaries(mozcBackend, SudachiDictTier.FULL)
+            loadedSudachiTier = SudachiDictTier.FULL
+        }
+        touchSyncAndBroadcast(ACTION_DICT_CHANGED)
+        return count
+    }
+
+    fun revertToSudachiCore() {
+        if (sudachiFullFile.exists()) {
+            sudachiFullFile.delete()
+        }
+        NormalPrefs(appContext).setSudachiDictTier(SudachiDictTier.CORE, 0)
+        if (isMozcInitialized) {
+            loadCombinedSystemDictionaries(mozcBackend, SudachiDictTier.CORE)
+            loadedSudachiTier = SudachiDictTier.CORE
+        }
+        touchSyncAndBroadcast(ACTION_DICT_CHANGED)
     }
 
     fun refreshTextPoolAsync() {

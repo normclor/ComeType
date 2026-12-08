@@ -1,4 +1,4 @@
-name: Build ComeType APKs (Light & Normal)
+name: Build & Release C₀meType (ComeType)
 
 on:
   push:
@@ -6,6 +6,25 @@ on:
     tags: [ "v*" ]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_channel:
+        description: "Release channel (none / lts / beta / stable)"
+        required: false
+        default: "none"
+        type: choice
+        options:
+          - none
+          - lts
+          - beta
+          - stable
+      release_tag:
+        description: "Tag name when releasing via workflow_dispatch (e.g. v1.0.0-lts or v1.1.0-beta.1)"
+        required: false
+        default: "v1.0.0-lts"
+        type: string
+
+permissions:
+  contents: write
 
 jobs:
   build-light:
@@ -22,17 +41,28 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Test & Build Light Edition APK
+      - name: Determine Version Name
+        id: ver
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            echo "VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.release_tag }}" ]]; then
+            echo "VERSION_NAME=${{ inputs.release_tag }}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Test & Build C₀meType Lite APK
         working-directory: ime-light
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleDebug assembleRelease
+          ./gradlew testDebugUnitTest assembleRelease --no-daemon
+          mkdir -p release-dist
+          cp app/build/outputs/apk/release/app-release.apk release-dist/ComeType-Lite.apk
 
-      - name: Upload Light Edition APK
+      - name: Upload C₀meType Lite Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ComeType-Lite-apks
-          path: ime-light/app/build/outputs/apk/**/*.apk
+          path: ime-light/release-dist/ComeType-Lite.apk
 
   build-normal:
     runs-on: ubuntu-latest
@@ -55,14 +85,121 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Test & Build Normal Edition ABI-Split APKs
+      - name: Determine Version Name
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            echo "VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.release_tag }}" ]]; then
+            echo "VERSION_NAME=${{ inputs.release_tag }}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Test & Build C₀meType (SudachiDict Core) APKs
         working-directory: ime-normal
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleDebug assembleRelease
+          ./gradlew testDebugUnitTest assembleRelease --no-daemon
+          mkdir -p release-dist
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk release-dist/ComeType-arm64-v8a.apk
+          cp app/build/outputs/apk/release/app-universal-release.apk release-dist/ComeType-universal.apk
 
-      - name: Upload Normal Edition APKs (ABI Splits + Universal)
+      - name: Upload C₀meType Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ComeType-apks
-          path: ime-normal/app/build/outputs/apk/**/*.apk
+          path: ime-normal/release-dist/*.apk
+
+  release:
+    needs: [ build-light, build-normal ]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_channel != 'none')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Built APKs
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Build SudachiDict Full Package (Optional Add-on)
+        run: |
+          python3 scripts/build_sudachi_dictionaries.py --full-only
+          cp dist/ComeType-SudachiDict-Full.tsv.gz release-assets/ComeType-SudachiDict-Full.tsv.gz
+
+      - name: Determine Release Channel & Metadata
+        id: meta
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="${{ inputs.release_tag }}"
+          fi
+          LOWER_TAG="$(echo "$TAG" | tr '[:upper:]' '[:lower:]')"
+          CHANNEL="${{ inputs.release_channel }}"
+
+          IS_PRERELEASE="false"
+          MAKE_LATEST="true"
+          BADGE="[Stable]"
+          DESC="通常リリース版です。"
+
+          if [[ "$LOWER_TAG" == *"beta"* || "$LOWER_TAG" == *"alpha"* || "$LOWER_TAG" == *"rc"* || "$CHANNEL" == "beta" ]]; then
+            IS_PRERELEASE="true"
+            MAKE_LATEST="false"
+            BADGE="[Beta]"
+            DESC="新機能の先行テスト向け **ベータ版（Pre-release）** です。安定性を重視する場合は **LTS版** をご利用ください。"
+          elif [[ "$LOWER_TAG" == *"lts"* || "$CHANNEL" == "lts" ]]; then
+            IS_PRERELEASE="false"
+            MAKE_LATEST="true"
+            BADGE="[LTS]"
+            DESC="長期サポート・安定運用向けの **LTS版（Long Term Support）** です。初めての方・通常利用はこちらを推奨します。"
+          fi
+
+          {
+            echo "tag=$TAG"
+            echo "title=C₀meType $TAG $BADGE"
+            echo "prerelease=$IS_PRERELEASE"
+            echo "make_latest=$MAKE_LATEST"
+            echo "badge=$BADGE"
+            echo "desc=$DESC"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Generate Checksums & Release Notes
+        run: |
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          cat << 'EOF' > release_notes.md
+          ## C₀meType (${{ steps.meta.outputs.badge }})
+
+          ${{ steps.meta.outputs.desc }}
+
+          ### 配布ファイル一覧
+          | ファイル名 | 対象・用途 |
+          | --- | --- |
+          | `ComeType-arm64-v8a.apk` | **通常版（実機推奨 / 64bit ARM）** — SudachiDict Core + Mozc OSS 標準内蔵 |
+          | `ComeType-universal.apk` | **通常版（Universal / 全CPU対応）** — SudachiDict Core + Mozc OSS 標準内蔵 |
+          | `ComeType-Lite.apk` | **軽量版（C₀meType Lite）** — 超軽量・定型文連打特化 |
+          | `ComeType-SudachiDict-Full.tsv.gz` | **任意導入用 SudachiDict Full 拡張辞書** — 通常版の「設定 ＞ Mozc・辞書」から追加読み込み可能 |
+          | `SHA256SUMS.txt` | 各ファイルの SHA-256 チェックサム |
+
+          ### 辞書について
+          - **SudachiDict Core（標準内蔵）**: 通常版 APK にあらかじめ統合されています。
+          - **SudachiDict Full（任意導入）**: より多くの固有名詞・新語・専門語を使いたい場合は `ComeType-SudachiDict-Full.tsv.gz` をダウンロードし、アプリ内の「設定 ＞ Mozc・辞書 ＞ SudachiDict Full を導入」から読み込んでください。
+
+          ### ライセンス
+          - 本体: **All Rights Reserved**（AI・機械学習への利用および再配布・二次配布の一切を禁止）
+          - 作成者: **NormC₀lor**
+          EOF
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.title }}
+          body_path: release_notes.md
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          make_latest: ${{ steps.meta.outputs.make_latest }}
+          files: |
+            release-assets/ComeType-arm64-v8a.apk
+            release-assets/ComeType-universal.apk
+            release-assets/ComeType-Lite.apk
+            release-assets/ComeType-SudachiDict-Full.tsv.gz
+            release-assets/SHA256SUMS.txt

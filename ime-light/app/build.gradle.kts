@@ -11,8 +11,8 @@ android {
         applicationId = "com.antigravity.ime.light"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
+        versionName = System.getenv("VERSION_NAME") ?: "1.0.0"
     }
 
     signingConfigs {
@@ -33,7 +33,13 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("release")
+            val envStore = System.getenv("SIGNING_STORE_PATH")
+            val releaseStoreFile = if (!envStore.isNullOrBlank()) file(envStore) else file("../../keystore/antigravity-release.jks")
+            signingConfig = if (releaseStoreFile.exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
