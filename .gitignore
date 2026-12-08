@@ -15,8 +15,8 @@ captures/
 keystore/
 *.jks
 *.keystore
-dist/*.apk
-dist/*.tsv.gz
+dist/
+site/
 
 # Agent / internal specs (keep local only)
 SPEC.md
