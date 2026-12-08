@@ -42,17 +42,21 @@ android {
         }
     }
 
+    val envStore = System.getenv("SIGNING_STORE_PATH")
+    val releaseStoreFile = if (!envStore.isNullOrBlank()) {
+        file(envStore)
+    } else {
+        file("../../keystore/antigravity-release.jks")
+    }
+
     signingConfigs {
-        create("release") {
-            val envStore = System.getenv("SIGNING_STORE_PATH")
-            storeFile = if (!envStore.isNullOrBlank()) {
-                file(envStore)
-            } else {
-                file("../../keystore/antigravity-release.jks")
+        if (releaseStoreFile.exists()) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = System.getenv("SIGNING_STORE_PASSWORD") ?: "antigravity123"
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: "antigravity"
+                keyPassword = System.getenv("SIGNING_KEY_PASSWORD") ?: "antigravity123"
             }
-            storePassword = System.getenv("SIGNING_STORE_PASSWORD") ?: "antigravity123"
-            keyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: "antigravity"
-            keyPassword = System.getenv("SIGNING_KEY_PASSWORD") ?: "antigravity123"
         }
     }
 
@@ -60,8 +64,6 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            val envStore = System.getenv("SIGNING_STORE_PATH")
-            val releaseStoreFile = if (!envStore.isNullOrBlank()) file(envStore) else file("../../keystore/antigravity-release.jks")
             signingConfig = if (releaseStoreFile.exists()) {
                 signingConfigs.getByName("release")
             } else {

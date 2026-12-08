@@ -38,16 +38,41 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK Licenses & Install Build Tools
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Decode Release Keystore (if secret is set)
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          KEY_ALIAS_VAL: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" ]]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            {
+              echo "SIGNING_STORE_PATH=$RUNNER_TEMP/release.jks"
+              echo "SIGNING_STORE_PASSWORD=$STORE_PASS"
+              echo "SIGNING_KEY_ALIAS=$KEY_ALIAS_VAL"
+              echo "SIGNING_KEY_PASSWORD=$KEY_PASS"
+            } >> "$GITHUB_ENV"
+          fi
+
       - name: Determine Version Name
-        id: ver
         run: |
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
             echo "VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
           elif [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.release_tag }}" ]]; then
-            echo "VERSION_NAME=${{ inputs.release_tag }}" >> "$GITHUB_ENV"
+            TAG_INPUT="${{ inputs.release_tag }}"
+            echo "VERSION_NAME=${TAG_INPUT#v}" >> "$GITHUB_ENV"
           fi
 
       - name: Test & Build C₀meType Lite APK
@@ -78,19 +103,38 @@ jobs:
       - name: Setup Android SDK & NDK
         uses: android-actions/setup-android@v3
 
-      - name: Install NDK 27 & CMake
+      - name: Accept Android SDK Licenses & Install NDK 27 + CMake
         run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode Release Keystore (if secret is set)
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          KEY_ALIAS_VAL: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" ]]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            {
+              echo "SIGNING_STORE_PATH=$RUNNER_TEMP/release.jks"
+              echo "SIGNING_STORE_PASSWORD=$STORE_PASS"
+              echo "SIGNING_KEY_ALIAS=$KEY_ALIAS_VAL"
+              echo "SIGNING_KEY_PASSWORD=$KEY_PASS"
+            } >> "$GITHUB_ENV"
+          fi
 
       - name: Determine Version Name
         run: |
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
             echo "VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
           elif [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.release_tag }}" ]]; then
-            echo "VERSION_NAME=${{ inputs.release_tag }}" >> "$GITHUB_ENV"
+            TAG_INPUT="${{ inputs.release_tag }}"
+            echo "VERSION_NAME=${TAG_INPUT#v}" >> "$GITHUB_ENV"
           fi
 
       - name: Test & Build C₀meType (SudachiDict Core) APKs
