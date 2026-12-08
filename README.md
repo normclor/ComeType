@@ -2,6 +2,8 @@
 
 **C₀meType** は、コメント入力や高速連打・定型文・顔文字入力を快適に行うために作られた Android 向けカスタムキーボードです。
 
+- **公式サイト（紹介・使い方ガイド・Q&A）**: https://cometype.unl-web.org
+
 ## ダウンロード（GitHub Releases）
 
 最新の APK および拡張辞書は [GitHub Releases](https://github.com/normclor/ComeType/releases) からダウンロードできます。
