@@ -635,9 +635,12 @@ class NormalInputMethodService : InputMethodService() {
                 } else {
                     repository.mozcBackend.commitRawComposing()
                 }
-                clearComposingUi()
                 if (chosen.isNotEmpty()) {
                     commitAndTrack(chosen)
+                    clearComposingUi(finishConnection = false)
+                } else {
+                    currentInputConnection?.setComposingText("", 1)
+                    clearComposingUi(finishConnection = true)
                 }
             }
             is EnterDecision.PerformSearchAction -> {
@@ -651,18 +654,24 @@ class NormalInputMethodService : InputMethodService() {
 
     private fun commitCandidateAt(index: Int) {
         val chosen = repository.mozcBackend.commitCandidate(index)
-        clearComposingUi()
         if (chosen.isNotEmpty()) {
             commitAndTrack(chosen)
+            clearComposingUi(finishConnection = false)
+        } else {
+            currentInputConnection?.setComposingText("", 1)
+            clearComposingUi(finishConnection = true)
         }
     }
 
     private fun commitPendingComposing() {
         if (currentComposing.isEmpty()) return
         val raw = repository.mozcBackend.commitRawComposing()
-        clearComposingUi()
         if (raw.isNotEmpty()) {
             commitAndTrack(raw)
+            clearComposingUi(finishConnection = false)
+        } else {
+            currentInputConnection?.setComposingText("", 1)
+            clearComposingUi(finishConnection = true)
         }
     }
 
@@ -671,6 +680,7 @@ class NormalInputMethodService : InputMethodService() {
         currentCandidates = state.candidates
         candidateIndex = 0
         if (currentComposing.isEmpty()) {
+            currentInputConnection?.setComposingText("", 1)
             currentInputConnection?.finishComposingText()
             candidateExpanded = false
         } else {
@@ -680,12 +690,14 @@ class NormalInputMethodService : InputMethodService() {
         refreshCandidateOverlay()
     }
 
-    private fun clearComposingUi() {
+    private fun clearComposingUi(finishConnection: Boolean = true) {
         currentComposing = ""
         currentCandidates = emptyList()
         candidateIndex = 0
         candidateExpanded = false
-        currentInputConnection?.finishComposingText()
+        if (finishConnection) {
+            currentInputConnection?.finishComposingText()
+        }
         refreshCandidateBar()
         refreshCandidateOverlay()
     }
