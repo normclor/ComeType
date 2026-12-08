@@ -105,7 +105,8 @@ data class NormalPrefsSnapshot(
     val sudachiDictTier: SudachiDictTier = SudachiDictTier.CORE,
     val sudachiFullEntryCount: Int = 0,
     val activeProfileId: String = "default",
-    val profiles: List<KeyboardProfile> = emptyList()
+    val profiles: List<KeyboardProfile> = emptyList(),
+    val clipboardHistoryEnabled: Boolean = true
 ) {
     val activeProfileName: String
         get() = profiles.firstOrNull { it.id == activeProfileId }?.name ?: "デフォルト"
@@ -158,6 +159,7 @@ class NormalPrefs(context: Context) {
         private const val KEY_SUDACHI_FULL_COUNT = "sudachi_full_count"
         private const val KEY_ACTIVE_PROFILE_ID = "active_profile_id"
         private const val KEY_PROFILES = "profiles"
+        private const val KEY_CLIPBOARD_ENABLED = "clipboard_history_enabled"
         const val MAX_PROFILES = 10
         private fun perKeySlot(cellIndex: Int): String = "per_key_text_$cellIndex"
 
@@ -327,6 +329,7 @@ class NormalPrefs(context: Context) {
                 profArr.put(serializeProfile(p))
             }
             root.put(KEY_PROFILES, profArr)
+            root.put(KEY_CLIPBOARD_ENABLED, s.clipboardHistoryEnabled)
             return root.toString()
         }
 
@@ -381,7 +384,8 @@ class NormalPrefs(context: Context) {
                 autoFixedText = root.optString(KEY_AUTO_FIXED, ""),
                 autoCustomRandomLines = autoLines,
                 sudachiDictTier = SudachiDictTier.fromId(root.optString(KEY_SUDACHI_TIER, SudachiDictTier.CORE.id)),
-                sudachiFullEntryCount = root.optInt(KEY_SUDACHI_FULL_COUNT, 0).coerceAtLeast(0)
+                sudachiFullEntryCount = root.optInt(KEY_SUDACHI_FULL_COUNT, 0).coerceAtLeast(0),
+                clipboardHistoryEnabled = root.optBoolean(KEY_CLIPBOARD_ENABLED, true)
             )
             val profArr = root.optJSONArray(KEY_PROFILES)
             val loadedProfiles = if (profArr != null && profArr.length() > 0) {
@@ -595,6 +599,10 @@ class NormalPrefs(context: Context) {
     }
     fun setSudachiDictTier(tier: SudachiDictTier, entryCount: Int) = mutate {
         it.copy(sudachiDictTier = tier, sudachiFullEntryCount = entryCount.coerceAtLeast(0))
+    }
+
+    fun setClipboardHistoryEnabled(enabled: Boolean) = mutate {
+        it.copy(clipboardHistoryEnabled = enabled)
     }
 
     fun switchProfile(profileId: String) = mutate(syncActiveProfile = false) { s ->

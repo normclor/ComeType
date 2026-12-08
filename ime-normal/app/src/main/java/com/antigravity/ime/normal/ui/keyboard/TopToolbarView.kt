@@ -13,6 +13,7 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.antigravity.ime.normal.core.ClipboardItem
 import com.antigravity.ime.normal.core.ImeMode
 import com.antigravity.ime.normal.core.Key1Mode
 
@@ -40,6 +41,10 @@ class TopToolbarView(
         fun onToggleCandidateExpand()
         fun onCycleProfile()
         fun onSelectProfile(profileId: String)
+        fun onOpenClipboard()
+        fun onClipboardPaste(text: String)
+        fun onClipboardTogglePin(id: String)
+        fun onClipboardToggleExpand()
     }
 
     private val actionRow = LinearLayout(context).apply {
@@ -79,6 +84,22 @@ class TopToolbarView(
     }
     private val closeProfilePickerBtn: TextView
 
+    private val clipboardContainer = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        visibility = View.GONE
+    }
+    private val clipboardScroll = HorizontalScrollView(context).apply {
+        isHorizontalScrollBarEnabled = false
+        layoutParams = LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+    }
+    private val clipboardStrip = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    private val expandClipBtn: TextView
+    private val closeClipBtn: TextView
+
     private val btnMode = makeToolBtn("Mozc") { callbacks.onToggleImeMode() }
     private val btnKey1OrLang = makeToolBtn("固定") {
         if (currentMode == ImeMode.GRID) callbacks.onToggleKey1Mode() else callbacks.onToggleJapaneseEnglish()
@@ -88,6 +109,7 @@ class TopToolbarView(
     private val btnBackspace = makeToolBtn("⌫") { callbacks.onBackspace() }
     private val btnEnter = makeToolBtn("↵") { callbacks.onEnter() }
     private val btnProfile: TextView
+    private val btnClipboard = makeToolBtn("📋") { callbacks.onOpenClipboard() }
     private val btnSettings = makeToolBtn("⚙") { callbacks.onOpenSettings() }
 
     private var currentMode: ImeMode = ImeMode.GRID
@@ -114,14 +136,15 @@ class TopToolbarView(
 
         btnProfile = makeProfileBtn()
 
-        actionRow.addView(btnMode, weightLp(1.0f))
-        actionRow.addView(btnKey1OrLang, weightLp(1.1f))
-        actionRow.addView(btnSpaceTag, weightLp(1.1f))
-        actionRow.addView(btnProfile, weightLp(1.1f))
-        actionRow.addView(btnUndo, weightLp(0.75f))
-        actionRow.addView(btnBackspace, weightLp(0.75f))
-        actionRow.addView(btnEnter, weightLp(0.75f))
-        actionRow.addView(btnSettings, weightLp(0.75f))
+        actionRow.addView(btnMode, weightLp(0.95f))
+        actionRow.addView(btnKey1OrLang, weightLp(1.0f))
+        actionRow.addView(btnSpaceTag, weightLp(1.0f))
+        actionRow.addView(btnProfile, weightLp(1.0f))
+        actionRow.addView(btnClipboard, weightLp(0.75f))
+        actionRow.addView(btnUndo, weightLp(0.7f))
+        actionRow.addView(btnBackspace, weightLp(0.7f))
+        actionRow.addView(btnEnter, weightLp(0.7f))
+        actionRow.addView(btnSettings, weightLp(0.7f))
         addView(actionRow, LayoutParams(LayoutParams.MATCH_PARENT, heightPx))
 
         candidateScroll.addView(candidateStrip, LayoutParams(LayoutParams.WRAP_CONTENT, heightPx))
@@ -138,6 +161,14 @@ class TopToolbarView(
         profilePickerContainer.addView(profilePickerScroll)
         profilePickerContainer.addView(closeProfilePickerBtn, LinearLayout.LayoutParams(dp(44), heightPx))
         addView(profilePickerContainer, LayoutParams(LayoutParams.MATCH_PARENT, heightPx))
+
+        clipboardScroll.addView(clipboardStrip, LayoutParams(LayoutParams.WRAP_CONTENT, heightPx))
+        expandClipBtn = makeToolBtn("▼") { callbacks.onClipboardToggleExpand() }
+        closeClipBtn = makeToolBtn("✕") { hideClipboardBar() }
+        clipboardContainer.addView(clipboardScroll)
+        clipboardContainer.addView(expandClipBtn, LinearLayout.LayoutParams(dp(40), heightPx))
+        clipboardContainer.addView(closeClipBtn, LinearLayout.LayoutParams(dp(40), heightPx))
+        addView(clipboardContainer, LayoutParams(LayoutParams.MATCH_PARENT, heightPx))
     }
 
     fun updateToolbarState(
@@ -198,7 +229,7 @@ class TopToolbarView(
         btnProfile.text = activeProfileName
 
         val textColor = if (darkBg) Color.WHITE else Color.rgb(20, 20, 24)
-        listOf(btnMode, btnKey1OrLang, btnSpaceTag, btnProfile, btnBackspace, btnEnter, btnSettings, expandBtn, closeProfilePickerBtn).forEach {
+        listOf(btnMode, btnKey1OrLang, btnSpaceTag, btnProfile, btnClipboard, btnBackspace, btnEnter, btnSettings, expandBtn, closeProfilePickerBtn, expandClipBtn, closeClipBtn).forEach {
             it.setTextColor(textColor)
         }
         lastUndoEnabled = null
@@ -257,6 +288,88 @@ class TopToolbarView(
             candidateStrip.addView(div, LinearLayout.LayoutParams(1, dp(20)))
         }
         candidateScroll.scrollTo(0, 0)
+    }
+
+    fun showClipboardBar(items: List<ClipboardItem>, expanded: Boolean, darkBg: Boolean) {
+        actionRow.visibility = View.GONE
+        candidateContainer.visibility = View.GONE
+        profilePickerContainer.visibility = View.GONE
+        clipboardContainer.visibility = View.VISIBLE
+        expandClipBtn.text = if (expanded) "▲" else "▼"
+        clipboardStrip.removeAllViews()
+
+        val textColor = if (darkBg) Color.WHITE else Color.rgb(20, 20, 24)
+        val dividerColor = if (darkBg) Color.argb(80, 255, 255, 255) else Color.argb(60, 0, 0, 0)
+        expandClipBtn.setTextColor(textColor)
+        closeClipBtn.setTextColor(textColor)
+
+        if (items.isEmpty()) {
+            val emptyTv = TextView(context).apply {
+                text = "コピー履歴はありません"
+                textSize = 12f
+                setTextColor(textColor)
+                gravity = Gravity.CENTER
+                setPadding(dp(12), 0, dp(12), 0)
+            }
+            clipboardStrip.addView(emptyTv, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+            return
+        }
+
+        for (item in items) {
+            val singleLine = item.text.replace('\n', ' ').replace('\r', ' ')
+            val label = if (item.pinned) "📌 $singleLine" else singleLine
+            var longPressed = false
+            var longPressRunnable: Runnable? = null
+            val tv = TextView(context).apply {
+                text = label
+                textSize = 13f
+                setTextColor(textColor)
+                gravity = Gravity.CENTER
+                maxLines = 1
+                maxWidth = dp(180)
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(10), 0, dp(10), 0)
+                isSoundEffectsEnabled = false
+                isHapticFeedbackEnabled = false
+                if (item.pinned) setTypeface(null, Typeface.BOLD)
+                longPressRunnable = Runnable {
+                    longPressed = true
+                    callbacks.onClipboardTogglePin(item.id)
+                }
+                setOnTouchListener { _, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            longPressed = false
+                            longPressRunnable?.let { postDelayed(it, 380L) }
+                            true
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            longPressRunnable?.let { removeCallbacks(it) }
+                            if (!longPressed) {
+                                callbacks.onClipboardPaste(item.text)
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_CANCEL -> {
+                            longPressRunnable?.let { removeCallbacks(it) }
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            }
+            clipboardStrip.addView(tv, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+            val div = View(context).apply { setBackgroundColor(dividerColor) }
+            clipboardStrip.addView(div, LinearLayout.LayoutParams(1, dp(20)))
+        }
+        clipboardScroll.scrollTo(0, 0)
+    }
+
+    fun hideClipboardBar() {
+        clipboardContainer.visibility = View.GONE
+        if (candidateContainer.visibility != View.VISIBLE && profilePickerContainer.visibility != View.VISIBLE) {
+            actionRow.visibility = View.VISIBLE
+        }
     }
 
     private fun makeProfileBtn(): TextView {

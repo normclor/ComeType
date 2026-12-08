@@ -314,6 +314,32 @@ private fun BasicAndSpecialCharsTab(
             )
         }
 
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text("クリップボード履歴バーを有効にする", fontWeight = FontWeight.Bold)
+                Text(
+                    "コピー履歴をツールバー📋から即貼り付け・ピン留め（パスワード等機密クリップは除外）",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Switch(
+                checked = snap.clipboardHistoryEnabled,
+                onCheckedChange = {
+                    prefs.setClipboardHistoryEnabled(it)
+                    onPrefsChanged()
+                }
+            )
+        }
+        OutlinedButton(onClick = {
+            com.antigravity.ime.normal.core.ClipboardHistoryStore(context).clearUnpinned()
+        }) {
+            Text("クリップボード未ピン履歴を消去")
+        }
+
         HorizontalDivider()
         Text("キー「1」の動作モード", style = MaterialTheme.typography.titleMedium)
         Row(verticalAlignment = Alignment.CenterVertically) {

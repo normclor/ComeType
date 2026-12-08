@@ -5,6 +5,7 @@ import android.view.inputmethod.EditorInfo
 import com.antigravity.ime.normal.core.AutoInputMode
 import com.antigravity.ime.normal.core.AutoInputResolver
 import com.antigravity.ime.normal.core.BackgroundType
+import com.antigravity.ime.normal.core.ClipboardHistoryStore
 import com.antigravity.ime.normal.core.EnterActionHandler
 import com.antigravity.ime.normal.core.EnterDecision
 import com.antigravity.ime.normal.core.FieldOverride
@@ -446,5 +447,28 @@ class NormalImeCoreTest {
         assertEquals(5, switched.gridRows)
         assertEquals(9, switched.gridCols)
         assertTrue(switched.ultraFastRenderMode)
+    }
+
+    @Test
+    fun clipboardHistoryStoreDeduplicatesPinsAndRoundTrips() {
+        var list = ClipboardHistoryStore.addOrBump(emptyList(), "first", nowMs = 100L)
+        list = ClipboardHistoryStore.addOrBump(list, "second", nowMs = 200L)
+        list = ClipboardHistoryStore.addOrBump(list, "first", nowMs = 300L)
+        assertEquals(2, list.size)
+        assertEquals("first", list[0].text)
+
+        val secondId = list[1].id
+        list = ClipboardHistoryStore.togglePin(list, secondId)
+        assertTrue(list[0].pinned)
+        assertEquals("second", list[0].text)
+
+        val restored = ClipboardHistoryStore.deserialize(ClipboardHistoryStore.serialize(list))
+        assertEquals(2, restored.size)
+        assertEquals("second", restored[0].text)
+        assertTrue(restored[0].pinned)
+
+        val cleared = ClipboardHistoryStore.clearUnpinned(restored)
+        assertEquals(1, cleared.size)
+        assertEquals("second", cleared[0].text)
     }
 }

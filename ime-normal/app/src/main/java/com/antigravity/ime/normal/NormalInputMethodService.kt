@@ -1,6 +1,7 @@
 package com.antigravity.ime.normal
 
 import android.content.BroadcastReceiver
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -21,6 +22,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.antigravity.ime.normal.core.BackgroundType
+import com.antigravity.ime.normal.core.ClipboardHistoryStore
 import com.antigravity.ime.normal.core.EnterActionHandler
 import com.antigravity.ime.normal.core.EnterDecision
 import com.antigravity.ime.normal.core.FieldOverride
@@ -41,11 +43,16 @@ import com.antigravity.ime.normal.ui.keyboard.MozcQwertyView
 import com.antigravity.ime.normal.ui.keyboard.NormalGridView
 import com.antigravity.ime.normal.ui.keyboard.TopToolbarView
 import com.antigravity.ime.normal.ui.settings.NormalSettingsActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class NormalInputMethodService : InputMethodService() {
 
     private lateinit var prefs: NormalPrefs
     private lateinit var repository: ImeDataRepository
+    private lateinit var clipboardStore: ClipboardHistoryStore
+    private var clipboardManager: ClipboardManager? = null
     private val undoTracker = UndoTracker()
 
     private var snap: NormalPrefsSnapshot? = null
@@ -56,6 +63,8 @@ class NormalInputMethodService : InputMethodService() {
     private var currentComposing: String = ""
     private var candidateIndex: Int = 0
     private var candidateExpanded: Boolean = false
+    private var clipboardExpanded: Boolean = false
+    private var clipboardBarVisible: Boolean = false
     private var lastKey1Chosen: String? = null
     private var lastKey2Chosen: String? = null
     private var currentImeOptions: Int = 0
@@ -101,6 +110,10 @@ class NormalInputMethodService : InputMethodService() {
             super.onCreate()
             prefs = NormalPrefs(this)
             repository = ImeDataRepository.getInstance(this)
+            clipboardStore = ClipboardHistoryStore(this)
+            clipboardManager = (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.also { cm ->
+                cm.addPrimaryClipChangedListener(clipboardListener)
+            }
             val initial = prefs.snapshot()
             snap = initial
             lastConfigModified = prefs.configLastModified()
@@ -140,8 +153,32 @@ class NormalInputMethodService : InputMethodService() {
             unregisterReceiver(syncReceiver)
         } catch (_: Exception) {
         }
+        try {
+            clipboardManager?.removePrimaryClipChangedListener(clipboardListener)
+        } catch (_: Exception) {
+        }
         bgLayer?.releaseAll()
         super.onDestroy()
+    }
+
+    private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
+        val s = snap ?: prefs.snapshot()
+        if (!s.clipboardHistoryEnabled) return@OnPrimaryClipChangedListener
+        if (activeFieldOverride == FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE) return@OnPrimaryClipChangedListener
+        val cm = clipboardManager ?: return@OnPrimaryClipChangedListener
+        val clip = cm.primaryClip ?: return@OnPrimaryClipChangedListener
+        val desc = clip.description
+        val isSensitive = desc?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
+        if (isSensitive) return@OnPrimaryClipChangedListener
+        if (clip.itemCount > 0) {
+            val text = clip.getItemAt(0)?.coerceToText(this)?.toString() ?: ""
+            if (text.isNotEmpty()) {
+                clipboardStore.recordCopy(text)
+                if (clipboardBarVisible) {
+                    refreshClipboardBar()
+                }
+            }
+        }
     }
 
     override fun onTrimMemory(level: Int) {
@@ -250,6 +287,40 @@ class NormalInputMethodService : InputMethodService() {
                 prefs.switchProfile(profileId)
                 snap = prefs.snapshot()
                 applyAllUiState()
+            }
+
+            override fun onOpenClipboard() {
+                if (!(snap?.clipboardHistoryEnabled ?: true)) return
+                clipboardBarVisible = !clipboardBarVisible
+                if (clipboardBarVisible) {
+                    refreshClipboardBar()
+                } else {
+                    clipboardExpanded = false
+                    toolbarView?.hideClipboardBar()
+                    refreshCandidateOverlay()
+                }
+            }
+
+            override fun onClipboardPaste(text: String) {
+                commitPendingComposing()
+                commitAndTrack(text)
+                clipboardBarVisible = false
+                clipboardExpanded = false
+                toolbarView?.hideClipboardBar()
+                refreshCandidateOverlay()
+                applyAllUiState()
+            }
+
+            override fun onClipboardTogglePin(id: String) {
+                clipboardStore.togglePin(id)
+                refreshClipboardBar()
+                if (clipboardExpanded) refreshCandidateOverlay()
+            }
+
+            override fun onClipboardToggleExpand() {
+                clipboardExpanded = !clipboardExpanded
+                refreshClipboardBar()
+                refreshCandidateOverlay()
             }
         })
 
@@ -704,7 +775,14 @@ class NormalInputMethodService : InputMethodService() {
         refreshCandidateOverlay()
     }
 
+    private fun refreshClipboardBar() {
+        val darkBg = (snap?.backgroundType ?: BackgroundType.DARK) != BackgroundType.LIGHT
+        val items = clipboardStore.load()
+        toolbarView?.showClipboardBar(items, clipboardExpanded, darkBg)
+    }
+
     private fun refreshCandidateBar() {
+        if (clipboardBarVisible) return
         val darkBg = (snap?.backgroundType ?: BackgroundType.DARK) != BackgroundType.LIGHT
         val visibleCands = if (activeFieldOverride == FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE) {
             emptyList()
@@ -716,14 +794,136 @@ class NormalInputMethodService : InputMethodService() {
 
     private fun refreshCandidateOverlay() {
         val overlay = expandedCandidateOverlay ?: return
+        val darkBg = (snap?.backgroundType ?: BackgroundType.DARK) != BackgroundType.LIGHT
+        val textColor = if (darkBg) Color.WHITE else Color.rgb(20, 20, 26)
+        val cardBg = if (darkBg) Color.rgb(44, 44, 54) else Color.WHITE
+
+        if (clipboardExpanded) {
+            val items = clipboardStore.load()
+            overlay.setBackgroundColor(if (darkBg) Color.rgb(24, 24, 30) else Color.rgb(238, 240, 245))
+            val listCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(8), dp(6), dp(8), dp(8))
+            }
+            val headerRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(4), 0, dp(4), dp(6))
+            }
+            val titleTv = TextView(this).apply {
+                text = "クリップボード履歴 (${items.size}件)"
+                textSize = 13f
+                setTextColor(textColor)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val clearBtn = TextView(this).apply {
+                text = "未ピン消去"
+                textSize = 12f
+                setTextColor(textColor)
+                setBackgroundColor(cardBg)
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                setOnTouchListener { _, ev ->
+                    if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                        clipboardStore.clearUnpinned()
+                        refreshClipboardBar()
+                        refreshCandidateOverlay()
+                        true
+                    } else ev.actionMasked == MotionEvent.ACTION_UP
+                }
+            }
+            headerRow.addView(titleTv)
+            headerRow.addView(clearBtn)
+            listCol.addView(headerRow)
+
+            for (item in items) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setBackgroundColor(cardBg)
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                }
+                val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(0, 0, 0, dp(4))
+                }
+                val textTv = TextView(this).apply {
+                    text = item.text.replace('\n', ' ')
+                    textSize = 13f
+                    setTextColor(textColor)
+                    maxLines = 2
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    setOnTouchListener { _, ev ->
+                        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                            commitPendingComposing()
+                            commitAndTrack(item.text)
+                            clipboardBarVisible = false
+                            clipboardExpanded = false
+                            toolbarView?.hideClipboardBar()
+                            refreshCandidateOverlay()
+                            applyAllUiState()
+                            true
+                        } else ev.actionMasked == MotionEvent.ACTION_UP
+                    }
+                }
+                val pinBtn = TextView(this).apply {
+                    text = if (item.pinned) "📌" else "・"
+                    textSize = 14f
+                    setTextColor(textColor)
+                    setPadding(dp(8), dp(4), dp(8), dp(4))
+                    setOnTouchListener { _, ev ->
+                        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                            clipboardStore.togglePin(item.id)
+                            refreshClipboardBar()
+                            refreshCandidateOverlay()
+                            true
+                        } else ev.actionMasked == MotionEvent.ACTION_UP
+                    }
+                }
+                val saveBtn = TextView(this).apply {
+                    text = "＋プール"
+                    textSize = 11f
+                    setTextColor(textColor)
+                    setPadding(dp(6), dp(4), dp(6), dp(4))
+                    setOnTouchListener { _, ev ->
+                        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                            CoroutineScope(Dispatchers.IO).launch {
+                                repository.addPoolItem(null, item.text, true)
+                            }
+                            true
+                        } else ev.actionMasked == MotionEvent.ACTION_UP
+                    }
+                }
+                val delBtn = TextView(this).apply {
+                    text = "✕"
+                    textSize = 13f
+                    setTextColor(textColor)
+                    setPadding(dp(8), dp(4), dp(6), dp(4))
+                    setOnTouchListener { _, ev ->
+                        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                            clipboardStore.delete(item.id)
+                            refreshClipboardBar()
+                            refreshCandidateOverlay()
+                            true
+                        } else ev.actionMasked == MotionEvent.ACTION_UP
+                    }
+                }
+                row.addView(textTv)
+                row.addView(pinBtn)
+                row.addView(saveBtn)
+                row.addView(delBtn)
+                listCol.addView(row, lp)
+            }
+            overlay.removeAllViews()
+            overlay.addView(listCol, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            overlay.visibility = View.VISIBLE
+            return
+        }
+
         if (!candidateExpanded || currentCandidates.isEmpty()) {
             overlay.visibility = View.GONE
             overlay.removeAllViews()
             return
         }
-        val darkBg = (snap?.backgroundType ?: BackgroundType.DARK) != BackgroundType.LIGHT
         overlay.setBackgroundColor(if (darkBg) Color.rgb(24, 24, 30) else Color.rgb(238, 240, 245))
-        val textColor = if (darkBg) Color.WHITE else Color.rgb(20, 20, 26)
         val grid = GridLayout(this).apply {
             columnCount = 3
             setPadding(dp(6), dp(6), dp(6), dp(6))
