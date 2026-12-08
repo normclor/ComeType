@@ -24,6 +24,14 @@
 
 - **NormC₀lor**
 
+## 対応OS・開発方針（iPhone / iOS 非対応）
+
+本プロジェクトは **完全非営利の個人開発** として開発・公開しています。
+
+iPhone（iOS）向けの開発・提供には、Mac / Xcode 環境の維持、Apple Developer Program の年間登録費用、App Store の審査・公開・保守にかかる運用負担、ならびに iOS キーボード拡張の仕様上の制約が大きく、非営利の個人開発で継続することは現実的ではありません。
+
+そのため、**C₀meType は Android 専用アプリであり、iPhone（iOS）版の開発・提供・公開の予定は今後一切ありません。**
+
 ## バグ報告・不具合連絡
 
 不具合や表示崩れを見つけた場合は、GitHub の [Issues（バグ報告フォーム）](https://github.com/normclor/ComeType/issues/new/choose) からご報告ください。
