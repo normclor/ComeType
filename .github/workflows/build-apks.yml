@@ -31,6 +31,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -95,6 +97,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -162,6 +166,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Download Built APKs
         uses: actions/download-artifact@v4
@@ -212,30 +218,14 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Generate Checksums & Release Notes
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_BADGE: ${{ steps.meta.outputs.badge }}
+          RELEASE_DESC: ${{ steps.meta.outputs.desc }}
+          RELEASE_NOTES_PATH: release_notes.md
         run: |
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
-          cat << 'EOF' > release_notes.md
-          ## C₀meType (${{ steps.meta.outputs.badge }})
-
-          ${{ steps.meta.outputs.desc }}
-
-          ### 配布ファイル一覧
-          | ファイル名 | 対象・用途 |
-          | --- | --- |
-          | `ComeType-arm64-v8a.apk` | **通常版（実機推奨 / 64bit ARM）** — SudachiDict Core + Mozc OSS 標準内蔵 |
-          | `ComeType-universal.apk` | **通常版（Universal / 全CPU対応）** — SudachiDict Core + Mozc OSS 標準内蔵 |
-          | `ComeType-Lite.apk` | **軽量版（C₀meType Lite）** — 超軽量・定型文連打特化 |
-          | `ComeType-SudachiDict-Full.tsv.gz` | **任意導入用 SudachiDict Full 拡張辞書** — 通常版の「設定 ＞ Mozc・辞書」から追加読み込み可能 |
-          | `SHA256SUMS.txt` | 各ファイルの SHA-256 チェックサム |
-
-          ### 辞書について
-          - **SudachiDict Core（標準内蔵）**: 通常版 APK にあらかじめ統合されています。
-          - **SudachiDict Full（任意導入）**: より多くの固有名詞・新語・専門語を使いたい場合は `ComeType-SudachiDict-Full.tsv.gz` をダウンロードし、アプリ内の「設定 ＞ Mozc・辞書 ＞ SudachiDict Full を導入」から読み込んでください。
-
-          ### ライセンス
-          - 本体: **All Rights Reserved**（AI・機械学習への利用および再配布・二次配布の一切を禁止）
-          - 作成者: **NormC₀lor**
-          EOF
+          python3 scripts/generate_release_notes.py
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
