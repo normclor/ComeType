@@ -1,0 +1,19 @@
+# Gradle & Android
+.gradle/
+build/
+**/build/
+local.properties
+*.iml
+.idea/
+.cxx/
+.kotlin/
+captures/
+*.hprof
+*.jks.bak
+
+# Signing keys & build outputs
+keystore/
+*.jks
+*.keystore
+dist/*.apk
+

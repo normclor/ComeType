@@ -1,0 +1,762 @@
+package com.antigravity.ime.normal
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
+import android.graphics.Color
+import android.inputmethodservice.InputMethodService
+import android.os.Build
+import android.os.Trace
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
+import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.antigravity.ime.normal.core.BackgroundType
+import com.antigravity.ime.normal.core.EnterActionHandler
+import com.antigravity.ime.normal.core.EnterDecision
+import com.antigravity.ime.normal.core.FieldOverride
+import com.antigravity.ime.normal.core.GridCellRole
+import com.antigravity.ime.normal.core.GridHitTester
+import com.antigravity.ime.normal.core.ImeMode
+import com.antigravity.ime.normal.core.InputFieldClassifier
+import com.antigravity.ime.normal.core.Key1Mode
+import com.antigravity.ime.normal.core.NormalPrefs
+import com.antigravity.ime.normal.core.NormalPrefsSnapshot
+import com.antigravity.ime.normal.core.RandomSelector
+import com.antigravity.ime.normal.core.SpecialCharConfig
+import com.antigravity.ime.normal.core.UndoTracker
+import com.antigravity.ime.normal.data.ImeDataRepository
+import com.antigravity.ime.normal.mozc.MozcCompositionState
+import com.antigravity.ime.normal.ui.keyboard.BackgroundMediaLayer
+import com.antigravity.ime.normal.ui.keyboard.MozcQwertyView
+import com.antigravity.ime.normal.ui.keyboard.NormalGridView
+import com.antigravity.ime.normal.ui.keyboard.TopToolbarView
+import com.antigravity.ime.normal.ui.settings.NormalSettingsActivity
+
+class NormalInputMethodService : InputMethodService() {
+
+    private lateinit var prefs: NormalPrefs
+    private lateinit var repository: ImeDataRepository
+    private val undoTracker = UndoTracker()
+
+    private var snap: NormalPrefsSnapshot? = null
+    private var activeFieldOverride: FieldOverride = FieldOverride.NONE
+    private var currentImeMode: ImeMode = ImeMode.GRID
+    private var currentIsJapanese: Boolean = true
+    private var currentCandidates: List<String> = emptyList()
+    private var currentComposing: String = ""
+    private var candidateIndex: Int = 0
+    private var candidateExpanded: Boolean = false
+    private var lastKey1Chosen: String? = null
+    private var lastKey2Chosen: String? = null
+    private var currentImeOptions: Int = 0
+
+    private var rootContainer: FrameLayout? = null
+    private var bgLayer: BackgroundMediaLayer? = null
+    private var toolbarView: TopToolbarView? = null
+    private var keyAreaContainer: FrameLayout? = null
+    private var gridView: NormalGridView? = null
+    private var mozcView: MozcQwertyView? = null
+    private var expandedCandidateOverlay: ScrollView? = null
+    private var bottomSpacerView: View? = null
+    private var lastNavBarBottomPx: Int = 0
+    private val perKeyArray: Array<String> = Array(GridHitTester.MAX_TOTAL_CELLS) { "" }
+    private val cellRoleArray: Array<GridCellRole> = Array(GridHitTester.MAX_TOTAL_CELLS) { GridCellRole.KEY1 }
+    private var lastAppliedMode: ImeMode? = null
+    private var lastAppliedJapanese: Boolean? = null
+    private var lastAppliedForceSymbol: Boolean? = null
+    private var lastAppliedOrientation: Int = -1
+    private var lastConfigModified: Long = -1L
+    private var lastDbSyncModified: Long = -1L
+    private var isInputViewVisible: Boolean = false
+
+    private val syncReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                NormalPrefs.ACTION_CONFIG_CHANGED -> reloadPrefsAndApply()
+                ImeDataRepository.ACTION_POOL_CHANGED -> repository.refreshTextPoolAsync()
+                ImeDataRepository.ACTION_DICT_CHANGED -> repository.pushCustomDictAsync()
+                ImeDataRepository.ACTION_HISTORY_CLEAR -> {
+                    if (repository.isMozcInitialized) {
+                        repository.mozcBackend.clearHistory()
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onCreate() {
+        Trace.beginSection("NormalIME.onCreate")
+        try {
+            setTheme(R.style.NoAnimInputMethodTheme)
+            super.onCreate()
+            prefs = NormalPrefs(this)
+            repository = ImeDataRepository.getInstance(this)
+            val initial = prefs.snapshot()
+            snap = initial
+            lastConfigModified = prefs.configLastModified()
+            lastDbSyncModified = repository.syncStampLastModified()
+            syncPerKeyCache(initial)
+            currentImeMode = initial.lastImeMode
+            currentIsJapanese = initial.lastMozcJapanese
+            repository.setLearningEnabledIfReady(initial.learningEnabled)
+
+            val filter = IntentFilter().apply {
+                addAction(NormalPrefs.ACTION_CONFIG_CHANGED)
+                addAction(ImeDataRepository.ACTION_POOL_CHANGED)
+                addAction(ImeDataRepository.ACTION_DICT_CHANGED)
+                addAction(ImeDataRepository.ACTION_HISTORY_CLEAR)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(syncReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(syncReceiver, filter)
+            }
+            disableWindowAnimations()
+        } finally {
+            Trace.endSection()
+        }
+    }
+
+    private fun syncPerKeyCache(s: NormalPrefsSnapshot) {
+        for (i in 0 until GridHitTester.MAX_TOTAL_CELLS) {
+            perKeyArray[i] = s.perKeyTexts.getOrNull(i) ?: ""
+            cellRoleArray[i] = s.cellRoles.getOrNull(i) ?: GridCellRole.KEY1
+        }
+    }
+
+    override fun onDestroy() {
+        try {
+            unregisterReceiver(syncReceiver)
+        } catch (_: Exception) {
+        }
+        bgLayer?.releaseAll()
+        super.onDestroy()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (!isInputViewVisible && level >= TRIM_MEMORY_BACKGROUND) {
+            expandedCandidateOverlay?.removeAllViews()
+            expandedCandidateOverlay?.visibility = View.GONE
+            candidateExpanded = false
+            bgLayer?.onTrimMemory()
+            gridView?.releaseCachedBitmap()
+            mozcView?.releaseCachedBitmap()
+        }
+    }
+
+    override fun onEvaluateFullscreenMode(): Boolean = false
+
+    override fun onCreateInputView(): View {
+        Trace.beginSection("NormalIME.onCreateInputView")
+        try {
+            val root = FrameLayout(this).apply {
+            layoutTransition = null
+            isSoundEffectsEnabled = false
+            isHapticFeedbackEnabled = false
+        }
+
+        val bg = BackgroundMediaLayer(this)
+        root.addView(bg, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutTransition = null
+            isSoundEffectsEnabled = false
+            isHapticFeedbackEnabled = false
+        }
+
+        val toolbar = TopToolbarView(this, object : TopToolbarView.Callbacks {
+            override fun onToggleImeMode() {
+                if (activeFieldOverride != FieldOverride.NONE) return
+                commitPendingComposing()
+                val next = if (currentImeMode == ImeMode.GRID) ImeMode.MOZC else ImeMode.GRID
+                currentImeMode = next
+                prefs.setLastImeMode(next)
+                applyAllUiState()
+            }
+
+            override fun onToggleKey1Mode() {
+                val cur = snap?.key1Mode ?: Key1Mode.FIXED
+                val next = if (cur == Key1Mode.FIXED) Key1Mode.SELECTED_RANDOM else Key1Mode.FIXED
+                prefs.setKey1Mode(next)
+            }
+
+            override fun onToggleJapaneseEnglish() {
+                if (activeFieldOverride == FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE) return
+                commitPendingComposing()
+                currentIsJapanese = !currentIsJapanese
+                prefs.setLastMozcJapanese(currentIsJapanese)
+                repository.mozcBackend.setJapaneseMode(currentIsJapanese)
+                applyAllUiState()
+            }
+
+            override fun onCycleWhitespace() {
+                val entries = SpecialCharConfig.WhitespacePreset.entries.filter {
+                    it != SpecialCharConfig.WhitespacePreset.CUSTOM
+                }
+                val curId = snap?.whitespacePresetId
+                val idx = entries.indexOfFirst { it.id == curId }
+                val next = entries[(idx + 1) % entries.size]
+                prefs.setWhitespacePreset(next.id)
+            }
+
+            override fun onUndo() {
+                performUndo()
+            }
+
+            override fun onBackspace() {
+                handleBackspace()
+            }
+
+            override fun onEnter() {
+                handleEnter()
+            }
+
+            override fun onOpenSettings() {
+                val intent = Intent(this@NormalInputMethodService, NormalSettingsActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+            }
+
+            override fun onCandidateClicked(index: Int) {
+                commitCandidateAt(index)
+            }
+
+            override fun onToggleCandidateExpand() {
+                candidateExpanded = !candidateExpanded
+                refreshCandidateOverlay()
+            }
+        })
+
+        val keyArea = FrameLayout(this).apply {
+            layoutTransition = null
+            isSoundEffectsEnabled = false
+            isHapticFeedbackEnabled = false
+        }
+
+        val grid = NormalGridView(
+            context = this,
+            onCellTap = { cell -> handleGridCellTap(cell) }
+        )
+
+        val expandedOverlay = ScrollView(this).apply {
+            visibility = View.GONE
+            isSoundEffectsEnabled = false
+            isHapticFeedbackEnabled = false
+        }
+
+        keyArea.addView(grid, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        keyArea.addView(expandedOverlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        val spacer = View(this).apply {
+            isSoundEffectsEnabled = false
+            isHapticFeedbackEnabled = false
+        }
+
+        column.addView(toolbar)
+        column.addView(keyArea)
+        column.addView(spacer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
+        column.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+            val h = bottom - top
+            if (h > 0 && bg.layoutParams.height != h) {
+                bg.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h)
+            }
+        }
+        root.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val navBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                insets.getInsets(
+                    WindowInsets.Type.navigationBars() or WindowInsets.Type.displayCutout()
+                ).bottom
+            } else {
+                @Suppress("DEPRECATION")
+                insets.systemWindowInsetBottom
+            }
+            lastNavBarBottomPx = navBottom
+            updateBottomSpacerHeight()
+            insets
+        }
+
+        rootContainer = root
+        bgLayer = bg
+        toolbarView = toolbar
+        keyAreaContainer = keyArea
+        gridView = grid
+        mozcView = null
+        expandedCandidateOverlay = expandedOverlay
+        bottomSpacerView = spacer
+
+        disableWindowAnimations()
+        applyAllUiState()
+        root.requestApplyInsets()
+        return root
+        } finally {
+            Trace.endSection()
+        }
+    }
+
+    private fun ensureMozcView(): MozcQwertyView {
+        mozcView?.let { return it }
+        val mozc = MozcQwertyView(this, object : MozcQwertyView.Callbacks {
+            override fun onCharKey(ch: Char) {
+                handleMozcChar(ch)
+            }
+
+            override fun onDirectSymbol(symbol: String) {
+                commitPendingComposing()
+                commitAndTrack(symbol)
+            }
+
+            override fun onBackspace() {
+                handleBackspace()
+            }
+
+            override fun onSpace() {
+                handleSpace()
+            }
+
+            override fun onEnter() {
+                handleEnter()
+            }
+        })
+        val container = keyAreaContainer
+        val overlay = expandedCandidateOverlay
+        if (container != null) {
+            val lp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            val overlayIdx = if (overlay != null) container.indexOfChild(overlay) else -1
+            if (overlayIdx >= 0) {
+                container.addView(mozc, overlayIdx, lp)
+            } else {
+                container.addView(mozc, lp)
+            }
+        }
+        mozcView = mozc
+        return mozc
+    }
+
+    override fun onWindowShown() {
+        super.onWindowShown()
+        disableWindowAnimations()
+    }
+
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        Trace.beginSection("NormalIME.onStartInputView")
+        try {
+            super.onStartInputView(info, restarting)
+            isInputViewVisible = true
+            disableWindowAnimations()
+            undoTracker.clear()
+            currentImeOptions = info?.imeOptions ?: 0
+            activeFieldOverride = InputFieldClassifier.classify(info?.inputType ?: 0)
+
+            val dbMod = repository.syncStampLastModified()
+            if (dbMod != lastDbSyncModified) {
+                lastDbSyncModified = dbMod
+                repository.refreshAsyncFromSync()
+            }
+
+            val cfgMod = prefs.configLastModified()
+            if (cfgMod != lastConfigModified || snap == null) {
+                lastConfigModified = cfgMod
+                reloadPrefsAndApply()
+            } else {
+                val loaded = snap!!
+                if (activeFieldOverride == FieldOverride.NONE) {
+                    currentImeMode = loaded.lastImeMode
+                    currentIsJapanese = loaded.lastMozcJapanese
+                }
+                val learningAllowed = loaded.learningEnabled && activeFieldOverride != FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE
+                repository.setLearningEnabledIfReady(learningAllowed)
+
+                val (effMode, effJp, forceSym) = resolveEffectiveState()
+                val orient = resources.configuration.orientation
+                if (lastAppliedMode == effMode &&
+                    lastAppliedJapanese == effJp &&
+                    lastAppliedForceSymbol == forceSym &&
+                    lastAppliedOrientation == orient
+                ) {
+                    toolbarView?.setUndoEnabled(false)
+                } else {
+                    applyAllUiState()
+                }
+            }
+            bgLayer?.onKeyboardShown()
+            if (lastNavBarBottomPx == 0) {
+                rootContainer?.requestApplyInsets()
+            }
+        } finally {
+            Trace.endSection()
+        }
+    }
+
+    private fun disableWindowAnimations() {
+        window?.window?.let { w ->
+            w.setWindowAnimations(0)
+            w.attributes?.let { attrs ->
+                if (attrs.windowAnimations != 0) {
+                    attrs.windowAnimations = 0
+                    w.attributes = attrs
+                }
+            }
+        }
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        isInputViewVisible = false
+        commitPendingComposing()
+        bgLayer?.onKeyboardHidden()
+        super.onFinishInputView(finishingInput)
+    }
+
+    override fun onFinishInput() {
+        commitPendingComposing()
+        super.onFinishInput()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyAllUiState()
+    }
+
+    private fun reloadPrefsAndApply() {
+        lastConfigModified = prefs.configLastModified()
+        val loaded = prefs.snapshot()
+        snap = loaded
+        syncPerKeyCache(loaded)
+        if (activeFieldOverride == FieldOverride.NONE) {
+            currentImeMode = loaded.lastImeMode
+            currentIsJapanese = loaded.lastMozcJapanese
+        }
+        val learningAllowed = loaded.learningEnabled && activeFieldOverride != FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE
+        repository.setLearningEnabledIfReady(learningAllowed)
+        lastAppliedMode = null // Force UI refresh on settings change
+        applyAllUiState()
+    }
+
+    private fun resolveEffectiveState(): Triple<ImeMode, Boolean, Boolean> {
+        return when (activeFieldOverride) {
+            FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE -> Triple(ImeMode.MOZC, false, false)
+            FieldOverride.FORCE_MOZC_SYMBOL_NUMBER -> Triple(ImeMode.MOZC, false, true)
+            FieldOverride.NONE -> Triple(currentImeMode, currentIsJapanese, false)
+        }
+    }
+
+    private fun applyAllUiState() {
+        val s = snap ?: prefs.snapshot()
+        val orientation = resources.configuration.orientation
+        val isLandscape = orientation == Configuration.ORIENTATION_LANDSCAPE
+        val heightDp = if (isLandscape) s.heightLandscapeDp else s.heightPortraitDp
+        val darkBg = s.backgroundType != BackgroundType.LIGHT
+        val ultraFast = s.ultraFastRenderMode
+
+        if (ultraFast) {
+            bgLayer?.configure(if (darkBg) BackgroundType.DARK else BackgroundType.LIGHT, null)
+        } else {
+            bgLayer?.configure(s.backgroundType, s.backgroundMediaPath)
+        }
+
+        val (effectiveMode, effectiveJapanese, forceSymbolLayer) = resolveEffectiveState()
+        lastAppliedMode = effectiveMode
+        lastAppliedJapanese = effectiveJapanese
+        lastAppliedForceSymbol = forceSymbolLayer
+        lastAppliedOrientation = orientation
+
+        if (effectiveMode == ImeMode.MOZC || repository.isMozcInitialized) {
+            repository.mozcBackend.setJapaneseMode(effectiveJapanese)
+        }
+
+        if (effectiveMode == ImeMode.GRID) {
+            gridView?.visibility = View.VISIBLE
+            mozcView?.visibility = View.GONE
+            gridView?.applyAppearance(
+                rows = s.gridRows,
+                cols = s.gridCols,
+                cellRoles = s.cellRoles,
+                darkBg = darkBg,
+                keyAlphaPercent = s.keyAlphaPercent,
+                heightDp = heightDp,
+                ultraFast = ultraFast
+            )
+        } else {
+            gridView?.visibility = View.GONE
+            val mozc = ensureMozcView()
+            mozc.visibility = View.VISIBLE
+            mozc.configure(
+                japanese = effectiveJapanese,
+                symbolLayer = forceSymbolLayer,
+                darkBackground = darkBg,
+                alphaPercent = s.keyAlphaPercent,
+                heightDp = heightDp,
+                ultraFast = ultraFast
+            )
+        }
+
+        toolbarView?.updateToolbarState(
+            mode = effectiveMode,
+            key1Mode = s.key1Mode,
+            isJapanese = effectiveJapanese,
+            spaceTag = s.whitespaceShortTag,
+            canUndo = undoTracker.canUndo(),
+            darkBg = darkBg,
+            alphaPercent = s.keyAlphaPercent,
+            ultraFast = ultraFast
+        )
+        refreshCandidateBar()
+        updateBottomSpacerHeight()
+    }
+
+    private fun updateBottomSpacerHeight() {
+        val spacer = bottomSpacerView ?: return
+        val s = snap ?: prefs.snapshot()
+        val effectiveNav = if (lastNavBarBottomPx > 0) lastNavBarBottomPx else dp(48)
+        val totalPx = effectiveNav + dp(s.bottomOffsetDp)
+        val lp = spacer.layoutParams ?: LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, totalPx)
+        if (lp.height != totalPx) {
+            lp.height = totalPx
+            spacer.layoutParams = lp
+        }
+    }
+
+    private fun handleGridCellTap(cellIndex: Int) {
+        Trace.beginSection("NormalIME.handleGridCellTap")
+        try {
+            val role = cellRoleArray.getOrNull(cellIndex) ?: GridCellRole.KEY1
+            when (role) {
+                GridCellRole.EMPTY -> return
+                GridCellRole.BACKSPACE -> handleBackspace()
+                GridCellRole.ENTER -> handleEnter()
+                GridCellRole.SPACE -> handleSpace()
+                GridCellRole.KEY1, GridCellRole.KEY2 -> {
+                    val custom = perKeyArray.getOrNull(cellIndex)
+                    if (!custom.isNullOrEmpty()) {
+                        commitAndTrack(custom)
+                    } else if (role == GridCellRole.KEY2) {
+                        handleKey2Tap()
+                    } else {
+                        handleKey1Tap()
+                    }
+                }
+            }
+        } finally {
+            Trace.endSection()
+        }
+    }
+
+    private fun handleKey1Tap() {
+        val s = snap ?: return
+        val pool = repository.getPoolSnapshot()
+        val text: String? = if (s.key1Mode == Key1Mode.FIXED) {
+            pool.itemsById[s.fixedItemId]
+        } else {
+            RandomSelector.select(
+                pool = pool.selectedKey1Texts,
+                avoidConsecutive = s.avoidConsecutiveDuplicate,
+                lastChosen = lastKey1Chosen
+            ).also { if (it != null) lastKey1Chosen = it }
+        }
+        if (!text.isNullOrEmpty()) {
+            commitAndTrack(text)
+        }
+    }
+
+    private fun handleKey2Tap() {
+        val s = snap ?: return
+        val pool = repository.getPoolSnapshot()
+        val text = RandomSelector.select(
+            pool = pool.allKey2Texts,
+            avoidConsecutive = s.avoidConsecutiveDuplicate,
+            lastChosen = lastKey2Chosen
+        )
+        if (!text.isNullOrEmpty()) {
+            lastKey2Chosen = text
+            commitAndTrack(text)
+        }
+    }
+
+    private fun handleMozcChar(ch: Char) {
+        if (activeFieldOverride == FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE || !repository.isMozcInitialized) {
+            // Password field or Mozc still prewarming in background: commit directly with 0ms freeze
+            commitAndTrack(ch.toString())
+            return
+        }
+        val state = repository.mozcBackend.inputChar(ch)
+        applyMozcState(state)
+    }
+
+    private fun handleBackspace() {
+        if (currentComposing.isNotEmpty()) {
+            val state = repository.mozcBackend.backspace()
+            applyMozcState(state)
+        } else {
+            currentInputConnection?.deleteSurroundingText(1, 0)
+        }
+    }
+
+    private fun handleSpace() {
+        if (currentComposing.isNotEmpty()) {
+            if (currentCandidates.isNotEmpty()) {
+                candidateIndex = (candidateIndex + 1) % currentCandidates.size
+                val preview = currentCandidates[candidateIndex]
+                currentInputConnection?.setComposingText(preview, 1)
+            }
+            return
+        }
+        val ws = (snap ?: prefs.snapshot()).resolvedWhitespace
+        commitAndTrack(ws)
+    }
+
+    private fun handleEnter() {
+        val s = snap ?: prefs.snapshot()
+        when (
+            val decision = EnterActionHandler.decide(
+                hasComposingText = currentComposing.isNotEmpty(),
+                imeOptions = currentImeOptions,
+                allowSearchAction = s.allowSearchAction,
+                specialNewline = s.resolvedNewline
+            )
+        ) {
+            EnterDecision.CommitComposingOnly -> {
+                val chosen = if (currentCandidates.isNotEmpty()) {
+                    repository.mozcBackend.commitCandidate(candidateIndex)
+                } else {
+                    repository.mozcBackend.commitRawComposing()
+                }
+                clearComposingUi()
+                if (chosen.isNotEmpty()) {
+                    commitAndTrack(chosen)
+                }
+            }
+            is EnterDecision.PerformSearchAction -> {
+                currentInputConnection?.performEditorAction(decision.actionId)
+            }
+            is EnterDecision.CommitSpecialNewline -> {
+                commitAndTrack(decision.newlineText)
+            }
+        }
+    }
+
+    private fun commitCandidateAt(index: Int) {
+        val chosen = repository.mozcBackend.commitCandidate(index)
+        clearComposingUi()
+        if (chosen.isNotEmpty()) {
+            commitAndTrack(chosen)
+        }
+    }
+
+    private fun commitPendingComposing() {
+        if (currentComposing.isEmpty()) return
+        val raw = repository.mozcBackend.commitRawComposing()
+        clearComposingUi()
+        if (raw.isNotEmpty()) {
+            commitAndTrack(raw)
+        }
+    }
+
+    private fun applyMozcState(state: MozcCompositionState) {
+        currentComposing = state.composingDisplay
+        currentCandidates = state.candidates
+        candidateIndex = 0
+        if (currentComposing.isEmpty()) {
+            currentInputConnection?.finishComposingText()
+            candidateExpanded = false
+        } else {
+            currentInputConnection?.setComposingText(currentComposing, 1)
+        }
+        refreshCandidateBar()
+        refreshCandidateOverlay()
+    }
+
+    private fun clearComposingUi() {
+        currentComposing = ""
+        currentCandidates = emptyList()
+        candidateIndex = 0
+        candidateExpanded = false
+        currentInputConnection?.finishComposingText()
+        refreshCandidateBar()
+        refreshCandidateOverlay()
+    }
+
+    private fun refreshCandidateBar() {
+        val darkBg = (snap?.backgroundType ?: BackgroundType.DARK) != BackgroundType.LIGHT
+        val visibleCands = if (activeFieldOverride == FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE) {
+            emptyList()
+        } else {
+            currentCandidates
+        }
+        toolbarView?.updateCandidates(visibleCands, candidateExpanded, darkBg)
+    }
+
+    private fun refreshCandidateOverlay() {
+        val overlay = expandedCandidateOverlay ?: return
+        if (!candidateExpanded || currentCandidates.isEmpty()) {
+            overlay.visibility = View.GONE
+            overlay.removeAllViews()
+            return
+        }
+        val darkBg = (snap?.backgroundType ?: BackgroundType.DARK) != BackgroundType.LIGHT
+        overlay.setBackgroundColor(if (darkBg) Color.rgb(24, 24, 30) else Color.rgb(238, 240, 245))
+        val textColor = if (darkBg) Color.WHITE else Color.rgb(20, 20, 26)
+        val grid = GridLayout(this).apply {
+            columnCount = 3
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        currentCandidates.forEachIndexed { idx, cand ->
+            val tv = TextView(this).apply {
+                text = cand
+                textSize = 14f
+                setTextColor(textColor)
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+                setBackgroundColor(if (darkBg) Color.rgb(44, 44, 54) else Color.WHITE)
+                isSoundEffectsEnabled = false
+                isHapticFeedbackEnabled = false
+                setOnTouchListener { _, event ->
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                        commitCandidateAt(idx)
+                        true
+                    } else {
+                        event.actionMasked == MotionEvent.ACTION_UP
+                    }
+                }
+            }
+            val lp = GridLayout.LayoutParams().apply {
+                width = 0
+                height = ViewGroup.LayoutParams.WRAP_CONTENT
+                columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                setMargins(dp(3), dp(3), dp(3), dp(3))
+            }
+            grid.addView(tv, lp)
+        }
+        overlay.removeAllViews()
+        overlay.addView(grid, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        overlay.visibility = View.VISIBLE
+    }
+
+    private fun commitAndTrack(text: String) {
+        currentInputConnection?.commitText(text, 1)
+        undoTracker.recordCommit(text)
+        toolbarView?.setUndoEnabled(true)
+    }
+
+    private fun performUndo() {
+        val len = undoTracker.popLastLength() ?: return
+        currentInputConnection?.deleteSurroundingText(len, 0)
+        toolbarView?.setUndoEnabled(undoTracker.canUndo())
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
+}

@@ -1,0 +1,41 @@
+# C₀meType (ComeType) License
+
+Copyright (c) 2026 NormC₀lor. All Rights Reserved.
+
+---
+
+## 日本語（Japanese）
+
+本ソフトウェア（ソースコード、バイナリ、APK、アセット、ドキュメント、およびこれらに含まれるすべてのデータ。以下「本ソフトウェア」）に関する著作権およびその他一切の権利は **NormC₀lor** に帰属します。
+
+本ソフトウェアについて、以下の行為を **絶対的かつ無条件に禁止** します。
+
+1. **AI・機械学習への利用の一切の禁止**
+   - 生成AI、大規模言語モデル（LLM）、機械学習モデル、ディープラーニング等の学習（事前学習・追加学習・ファインチューニング・強化学習・蒸留・RAG用インデックス作成・ベンチマーク評価・データセット構築を含むがこれらに限られない）のために、本ソフトウェアの全部または一部を収集、スクレイピング、解析、テキストおよびデータマイニング（TDM）、または入力データとして使用すること。
+2. **再配布・二次配布の一切の禁止**
+   - 営利・非営利、公開・非公開を問わず、本ソフトウェア（ソースコード、APK、ビルド成果物、改変物・派生物を含む）を第三者へ再配布、二次配布、転載、ミラーリング、ファイル共有サイトや非公式ストアへの再アップロード、または頒布すること。
+3. **無断改変・商用利用等の禁止**
+   - 著作権者（NormC₀lor）の明示的な書面による事前の許可なく、本ソフトウェアの複製、改変、翻案、リバースエンジニアリング、販売、貸与、またはサービス組み込みを行うこと。
+
+※ 個人の端末上での本ソフトウェアのインストールおよび通常のキーボードとしての私的利用のみが許可されます。  
+※ サードパーティ製コンポーネント（Google Mozc に由来する設計・コンポーネント等）のライセンス表記については、[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) を参照してください。
+
+---
+
+## English
+
+Copyright (c) 2026 NormC₀lor. All Rights Reserved.
+
+All rights, title, and interest in and to this software (including all source code, binaries, APKs, assets, documentation, and any data contained therein, collectively the "Software") are owned exclusively by **NormC₀lor**.
+
+The following actions are **strictly and unconditionally prohibited**:
+
+1. **Absolute Prohibition on AI / Machine Learning Use**
+   - You may NOT collect, scrape, parse, mine (including Text and Data Mining / TDM), ingest, index, evaluate, or use all or any portion of the Software for training, pre-training, fine-tuning, reinforcement learning, distillation, RAG indexing, dataset construction, or evaluation of any artificial intelligence, machine learning, or deep learning model or system.
+2. **Absolute Prohibition on Redistribution and Secondary Distribution**
+   - You may NOT redistribute, secondarily distribute, re-upload, mirror, republish, share, or otherwise distribute the Software (whether in source, binary, APK, or modified/derivative form, and whether commercially or non-commercially, publicly or privately) to any third party.
+3. **No Unauthorized Modification or Commercial Exploitation**
+   - Without prior explicit written permission from the copyright holder (NormC₀lor), you may NOT copy, modify, adapt, reverse-engineer, sell, rent, sublicense, or incorporate the Software into any product or service.
+
+Only personal installation and ordinary personal use of the Software as a keyboard on your own device are permitted.  
+For third-party license notices (such as Google Mozc BSD 3-Clause License), see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

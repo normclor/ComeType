@@ -1,0 +1,3 @@
+-keep class com.antigravity.ime.light.LightInputMethodService { *; }
+-keep class com.antigravity.ime.light.LightAutoInputMethodService { *; }
+-keep class com.antigravity.ime.light.LightSettingsActivity { *; }

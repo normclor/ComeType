@@ -1,0 +1,399 @@
+package com.antigravity.ime.normal
+
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
+import com.antigravity.ime.normal.core.AutoInputMode
+import com.antigravity.ime.normal.core.AutoInputResolver
+import com.antigravity.ime.normal.core.BackgroundType
+import com.antigravity.ime.normal.core.EnterActionHandler
+import com.antigravity.ime.normal.core.EnterDecision
+import com.antigravity.ime.normal.core.FieldOverride
+import com.antigravity.ime.normal.core.GridCellRole
+import com.antigravity.ime.normal.core.GridHitTester
+import com.antigravity.ime.normal.core.ImeMode
+import com.antigravity.ime.normal.core.InputFieldClassifier
+import com.antigravity.ime.normal.core.Key1Mode
+import com.antigravity.ime.normal.core.NormalPrefs
+import com.antigravity.ime.normal.core.NormalPrefsSnapshot
+import com.antigravity.ime.normal.core.RandomSelector
+import com.antigravity.ime.normal.core.SpecialCharConfig
+import com.antigravity.ime.normal.core.UndoTracker
+import com.antigravity.ime.normal.ui.keyboard.QwertyHitTester
+import com.antigravity.ime.normal.data.CustomDictEntryEntity
+import com.antigravity.ime.normal.data.ImportExportManager
+import com.antigravity.ime.normal.data.KaomojiPresetCatalog
+import com.antigravity.ime.normal.data.TextCategoryEntity
+import com.antigravity.ime.normal.data.TextPoolItemEntity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class NormalImeCoreTest {
+
+    @Test
+    fun gridHitTesterIdentifiesKey2AtBottomLeftOnly() {
+        val w = 900
+        val h = 500
+        for (row in 0 until 5) {
+            for (col in 0 until 9) {
+                val cell = GridHitTester.resolveCell(col * 100f + 50f, row * 100f + 50f, w, h)
+                val expected = row * 9 + col
+                assertEquals(expected, cell)
+                if (row == 4 && col == 0) {
+                    assertTrue(GridHitTester.isKey2(cell))
+                } else {
+                    assertFalse(GridHitTester.isKey2(cell))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun specialCharsFollowVerticalNameJsAndNeverEmitStandardLf() {
+        // Default newline is U+2029 (Paragraph Separator)
+        val defaultNl = SpecialCharConfig.resolveNewline(
+            SpecialCharConfig.NewlinePreset.U2029.id, ""
+        )
+        assertEquals("\u2029", defaultNl)
+        assertFalse(defaultNl.contains("\n"))
+        assertFalse(defaultNl.contains("\r"))
+
+        // Prefix shift-prevention newline: U+0020 + U+200C + U+2029
+        val prefixNl = SpecialCharConfig.resolveNewline(
+            SpecialCharConfig.NewlinePreset.PREFIX_U2029.id, ""
+        )
+        assertEquals(" \u200C\u2029", prefixNl)
+
+        // Custom newline rejects \n and \r, falling back to U+2029 if empty
+        assertEquals("\u2029", SpecialCharConfig.resolveNewline("custom", "\n\r"))
+        assertEquals("\u2028", SpecialCharConfig.resolveNewline("custom", "U+2028\n"))
+
+        // Default whitespace is U+0020 + U+200C (shift-prevention space from vertical-name.js)
+        val defaultWs = SpecialCharConfig.resolveWhitespace(
+            SpecialCharConfig.WhitespacePreset.SPACE_ZWNJ.id, ""
+        )
+        assertEquals(" \u200C", defaultWs)
+
+        // Full-width space U+3000
+        assertEquals("\u3000", SpecialCharConfig.resolveWhitespace("u3000", ""))
+    }
+
+    @Test
+    fun enterActionHandlerPreventsSendAndCommitsSpecialNewline() {
+        // 1. Composing text -> commit composing only
+        assertEquals(
+            EnterDecision.CommitComposingOnly,
+            EnterActionHandler.decide(
+                hasComposingText = true,
+                imeOptions = EditorInfo.IME_ACTION_SEND,
+                allowSearchAction = true,
+                specialNewline = "\u2029"
+            )
+        )
+
+        // 2. Chat SEND / DONE -> never sends, always commits special newline
+        assertEquals(
+            EnterDecision.CommitSpecialNewline("\u2029"),
+            EnterActionHandler.decide(
+                hasComposingText = false,
+                imeOptions = EditorInfo.IME_ACTION_SEND,
+                allowSearchAction = true,
+                specialNewline = "\u2029"
+            )
+        )
+        assertEquals(
+            EnterDecision.CommitSpecialNewline("\u2029"),
+            EnterActionHandler.decide(
+                hasComposingText = false,
+                imeOptions = EditorInfo.IME_ACTION_DONE,
+                allowSearchAction = false,
+                specialNewline = "\u2029"
+            )
+        )
+
+        // 3. SEARCH action: blocked by default, allowed when allowSearchAction=true
+        assertEquals(
+            EnterDecision.CommitSpecialNewline("\u2029"),
+            EnterActionHandler.decide(
+                hasComposingText = false,
+                imeOptions = EditorInfo.IME_ACTION_SEARCH,
+                allowSearchAction = false,
+                specialNewline = "\u2029"
+            )
+        )
+        assertEquals(
+            EnterDecision.PerformSearchAction(EditorInfo.IME_ACTION_SEARCH),
+            EnterActionHandler.decide(
+                hasComposingText = false,
+                imeOptions = EditorInfo.IME_ACTION_SEARCH,
+                allowSearchAction = true,
+                specialNewline = "\u2029"
+            )
+        )
+    }
+
+    @Test
+    fun randomSelectorHandlesEmptyAndConsecutiveAvoidance() {
+        assertNull(RandomSelector.select(emptyList(), avoidConsecutive = true, lastChosen = null))
+        assertEquals("only", RandomSelector.select(listOf("only"), true, "only"))
+
+        val pool = listOf("A", "B")
+        var prev: String? = "A"
+        repeat(50) {
+            val next = RandomSelector.select(pool, avoidConsecutive = true, lastChosen = prev)!!
+            assertNotEquals(prev, next)
+            prev = next
+        }
+    }
+
+    @Test
+    fun undoTrackerHandlesUtf16SurrogatePairsAndSpecialChars() {
+        val tracker = UndoTracker(capacity = 3)
+        val emojiText = "🎀\u2029" // surrogate pair (2) + U+2029 (1) = 3 UTF-16 code units
+        tracker.recordCommit("a")
+        tracker.recordCommit(emojiText)
+        assertEquals(3, tracker.popLastLength())
+        assertEquals(1, tracker.popLastLength())
+        assertNull(tracker.popLastLength())
+    }
+
+    @Test
+    fun inputFieldClassifierForcesOverridesOnPasswordAndNumberFields() {
+        assertEquals(
+            FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE,
+            InputFieldClassifier.classify(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        )
+        assertEquals(
+            FieldOverride.FORCE_MOZC_SYMBOL_NUMBER,
+            InputFieldClassifier.classify(InputType.TYPE_CLASS_NUMBER)
+        )
+        assertEquals(
+            FieldOverride.FORCE_MOZC_SYMBOL_NUMBER,
+            InputFieldClassifier.classify(InputType.TYPE_CLASS_PHONE)
+        )
+        assertEquals(
+            FieldOverride.NONE,
+            InputFieldClassifier.classify(InputType.TYPE_CLASS_TEXT)
+        )
+    }
+
+    @Test
+    fun importExportJsonAndGboardTsvRoundTrip() {
+        val cats = listOf(TextCategoryEntity(id = 10, name = "配信", sortOrder = 0))
+        val items = listOf(
+            TextPoolItemEntity(id = 1, categoryId = 10, text = "わこつ\u2029", isSelectedForKey1Random = true),
+            TextPoolItemEntity(id = 2, categoryId = null, text = " \u200C", isSelectedForKey1Random = false)
+        )
+        val json = ImportExportManager.exportTextPoolJson(cats, items, fixedItemId = 1)
+        val parsed = ImportExportManager.parseTextPoolJson(json)
+        assertEquals(1, parsed.categories.size)
+        assertEquals(2, parsed.items.size)
+        assertEquals(0, parsed.fixedItemIndex)
+        assertEquals("わこつ\u2029", parsed.items[0].text)
+
+        val dict = listOf(
+            CustomDictEntryEntity(reading = "@m", word = "配信用定型文", pos = "短縮よみ"),
+            CustomDictEntryEntity(reading = "しらす", word = "しらす🎀", pos = "人名")
+        )
+        val tsv = ImportExportManager.exportCustomDictTsv(dict)
+        val parsedDict = ImportExportManager.parseCustomDictTsv(tsv)
+        assertEquals(2, parsedDict.size)
+        assertEquals("@m", parsedDict[0].reading)
+        assertEquals("短縮よみ", parsedDict[0].pos)
+        assertEquals("しらす🎀", parsedDict[1].word)
+    }
+
+    @Test
+    fun gridTapDispatchLatencyIsSubMillisecond() {
+        val pool = listOf("あ", "い", "う", "え", "お")
+        var hits = 0
+        val startNs = System.nanoTime()
+        val iterations = 10_000
+        for (i in 0 until iterations) {
+            val cell = GridHitTester.resolveCell((i % 900).toFloat(), (i % 500).toFloat(), 900, 500)
+            if (GridHitTester.isKey2(cell)) {
+                RandomSelector.select(pool, avoidConsecutive = true, lastChosen = "あ")
+            } else {
+                RandomSelector.select(pool, avoidConsecutive = false, lastChosen = null)
+            }
+            hits++
+        }
+        val avgMs = ((System.nanoTime() - startNs) / 1_000_000.0) / iterations
+        assertEquals(iterations, hits)
+        assertTrue("Average dispatch latency was $avgMs ms (expected < 1.0 ms)", avgMs < 1.0)
+    }
+
+    @Test
+    fun perKeyCustomTextOverridesKey1AndKey2WhenPresent() {
+        val perKey = MutableList(GridHitTester.TOTAL_CELLS) { "" }
+        perKey[0] = "上段左"
+        perKey[GridHitTester.KEY2_INDEX] = "キー2上書き"
+
+        fun resolve(cell: Int): String {
+            val custom = perKey.getOrNull(cell)
+            if (!custom.isNullOrEmpty()) return custom
+            return if (GridHitTester.isKey2(cell)) "KEY2_FALLBACK" else "KEY1_FALLBACK"
+        }
+
+        assertEquals("上段左", resolve(0))
+        assertEquals("KEY1_FALLBACK", resolve(1))
+        assertEquals("キー2上書き", resolve(GridHitTester.KEY2_INDEX))
+    }
+
+    @Test
+    fun kaomojiPresetCatalogParsesAndFilters() {
+        val assetFile = File("src/main/assets/kaomoji_presets.json")
+        assertTrue("Expected bundled kaomoji_presets.json at ${assetFile.absolutePath}", assetFile.exists())
+        val categories = KaomojiPresetCatalog.parseJson(assetFile.readText(Charsets.UTF_8))
+        assertTrue("Expected >= 30 merged categories, got ${categories.size}", categories.size >= 30)
+        val total = categories.sumOf { it.items.size }
+        assertTrue("Expected > 1200 kaomoji entries, got $total", total > 1200)
+
+        val kawaii = KaomojiPresetCatalog.filter(categories, "かわいい", "")
+        assertTrue(kawaii.isNotEmpty())
+        val catSearch = KaomojiPresetCatalog.filter(categories, null, "かわいい")
+        assertTrue(catSearch.containsAll(kawaii))
+    }
+
+    @Test
+    fun normalPrefsJsonRoundTripWorks() {
+        val perKey = MutableList(GridHitTester.MAX_TOTAL_CELLS) { "" }
+        perKey[0] = "先頭キー"
+        perKey[36] = "左下上書き"
+        val roles = GridHitTester.defaultRoles(3, 4).toMutableList()
+        roles[0] = GridCellRole.BACKSPACE
+        roles[11] = GridCellRole.ENTER
+        val orig = NormalPrefsSnapshot(
+            lastImeMode = ImeMode.MOZC,
+            lastMozcJapanese = false,
+            key1Mode = Key1Mode.SELECTED_RANDOM,
+            fixedItemId = 42L,
+            avoidConsecutiveDuplicate = true,
+            newlinePresetId = SpecialCharConfig.NewlinePreset.PREFIX_U2029.id,
+            customNewlineSpec = "\\u2028",
+            whitespacePresetId = SpecialCharConfig.WhitespacePreset.IDEOGRAPHIC.id,
+            customWhitespaceSpec = "\\u3000",
+            allowSearchAction = true,
+            learningEnabled = false,
+            backgroundType = BackgroundType.IMAGE,
+            backgroundMediaPath = "/data/user/0/bg.png",
+            keyAlphaPercent = 65,
+            heightPortraitDp = 240,
+            heightLandscapeDp = 165,
+            bottomOffsetDp = 12,
+            ultraFastRenderMode = true,
+            gridRows = 3,
+            gridCols = 4,
+            cellRoles = roles,
+            perKeyTexts = perKey,
+            autoInputMode = AutoInputMode.CUSTOM_RANDOM,
+            autoFixedText = "自動テスト",
+            autoCustomRandomLines = listOf("候補A", "候補B")
+        )
+        val restored = NormalPrefs.deserializeSnapshot(NormalPrefs.serializeSnapshot(orig))
+        assertEquals(orig, restored)
+    }
+
+    @Test
+    fun autoInputResolverCoversAllModesAndGuards() {
+        assertNull(
+            AutoInputResolver.resolve(
+                isRestarting = true,
+                fieldOverride = FieldOverride.NONE,
+                mode = AutoInputMode.FIXED,
+                autoFixedText = "固定",
+                poolFixedText = null,
+                poolSelectedRandom = emptyList(),
+                poolAllRandom = emptyList(),
+                customRandomLines = emptyList(),
+                avoidConsecutive = false,
+                lastChosen = null
+            )
+        )
+        assertNull(
+            AutoInputResolver.resolve(
+                isRestarting = false,
+                fieldOverride = FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE,
+                mode = AutoInputMode.FIXED,
+                autoFixedText = "固定",
+                poolFixedText = null,
+                poolSelectedRandom = emptyList(),
+                poolAllRandom = emptyList(),
+                customRandomLines = emptyList(),
+                avoidConsecutive = false,
+                lastChosen = null
+            )
+        )
+        assertEquals(
+            "プール固定",
+            AutoInputResolver.resolve(
+                isRestarting = false,
+                fieldOverride = FieldOverride.NONE,
+                mode = AutoInputMode.FIXED,
+                autoFixedText = "",
+                poolFixedText = "プール固定",
+                poolSelectedRandom = emptyList(),
+                poolAllRandom = emptyList(),
+                customRandomLines = emptyList(),
+                avoidConsecutive = false,
+                lastChosen = null
+            )
+        )
+        assertEquals(
+            "選択B",
+            AutoInputResolver.resolve(
+                isRestarting = false,
+                fieldOverride = FieldOverride.NONE,
+                mode = AutoInputMode.SELECTED_RANDOM,
+                autoFixedText = "",
+                poolFixedText = null,
+                poolSelectedRandom = listOf("選択A", "選択B"),
+                poolAllRandom = listOf("全1"),
+                customRandomLines = emptyList(),
+                avoidConsecutive = true,
+                lastChosen = "選択A"
+            )
+        )
+        assertEquals(
+            "専用2",
+            AutoInputResolver.resolve(
+                isRestarting = false,
+                fieldOverride = FieldOverride.NONE,
+                mode = AutoInputMode.CUSTOM_RANDOM,
+                autoFixedText = "",
+                poolFixedText = null,
+                poolSelectedRandom = emptyList(),
+                poolAllRandom = emptyList(),
+                customRandomLines = listOf("専用1", "専用2"),
+                avoidConsecutive = true,
+                lastChosen = "専用1"
+            )
+        )
+    }
+
+    @Test
+    fun dynamicGridHitTesterSupports1x1To8x12() {
+        assertEquals(0, GridHitTester.resolveCell(450f, 250f, 900, 500, rows = 1, cols = 1))
+        assertEquals(0, GridHitTester.resolveCell(50f, 50f, 1200, 800, rows = 8, cols = 12))
+        assertEquals(95, GridHitTester.resolveCell(1190f, 790f, 1200, 800, rows = 8, cols = 12))
+        assertEquals(8, GridHitTester.defaultKey2Index(3, 4))
+    }
+
+    @Test
+    fun qwertyHitTesterResolvesAllLayersFast() {
+        val jpRows = QwertyHitTester.buildRows(isJapanese = true, isSymbolLayer = false, isShifted = false)
+        val qKey = QwertyHitTester.resolveKey(10f, 10f, 1000, 400, jpRows)
+        assertEquals("q", qKey?.label)
+        val enterKey = QwertyHitTester.resolveKey(950f, 380f, 1000, 400, jpRows)
+        assertEquals(QwertyHitTester.KeyAction.ENTER, enterKey?.action)
+        val spaceKey = QwertyHitTester.resolveKey(500f, 380f, 1000, 400, jpRows)
+        assertEquals(QwertyHitTester.KeyAction.SPACE, spaceKey?.action)
+
+        val symRows = QwertyHitTester.buildRows(isJapanese = false, isSymbolLayer = true, isShifted = false)
+        assertEquals("1", QwertyHitTester.resolveKey(10f, 10f, 1000, 400, symRows)?.label)
+    }
+}

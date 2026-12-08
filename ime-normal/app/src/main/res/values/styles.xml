@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="NoAnimInputMethodAnimation">
+        <item name="android:windowEnterAnimation">@null</item>
+        <item name="android:windowExitAnimation">@null</item>
+    </style>
+
+    <style name="NoAnimInputMethodTheme" parent="@android:style/Theme.DeviceDefault.InputMethod">
+        <item name="android:windowAnimationStyle">@style/NoAnimInputMethodAnimation</item>
+        <item name="android:windowDisablePreview">true</item>
+    </style>
+</resources>

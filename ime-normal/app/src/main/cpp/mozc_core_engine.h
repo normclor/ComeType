@@ -1,0 +1,71 @@
+#pragma once
+
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace antigravity::mozc {
+
+struct DictEntry {
+    std::string reading;
+    std::string word;
+    std::string pos;
+    int baseCost = 100;
+};
+
+struct MozcState {
+    std::string composingDisplay;   // e.g. "きょう" or "hello"
+    std::string readingKey;         // normalized key for dictionary lookup
+    std::vector<std::string> candidates;
+};
+
+class MozcCoreEngine {
+public:
+    MozcCoreEngine();
+
+    void initialize(const std::string& historyFilePath);
+    void setJapaneseMode(bool isJapanese);
+    bool isJapaneseMode() const { return japaneseMode_; }
+
+    void setLearningEnabled(bool enabled);
+    bool isLearningEnabled() const { return learningEnabled_; }
+
+    void clearHistory();
+
+    void reloadUserDictionary(const std::vector<DictEntry>& entries);
+
+    MozcState inputChar(char ch);
+    MozcState backspace();
+    std::string commitCandidate(int index);
+    std::string commitRawComposing();
+    void reset();
+
+    MozcState currentState() const;
+
+    static std::string hiraganaToKatakana(const std::string& utf8);
+    static void popLastUtf8Char(std::string& s);
+
+private:
+    bool japaneseMode_ = true;
+    bool learningEnabled_ = true;
+    std::string historyPath_;
+
+    std::string committedHiragana_;
+    std::string pendingRomaji_;
+    std::string rawEnglish_;
+
+    std::vector<DictEntry> systemJpDict_;
+    std::vector<std::string> systemEnWords_;
+    std::vector<DictEntry> userDict_;
+    std::unordered_map<std::string, int> historyBoost_; // key: reading + "\t" + word -> frequency
+
+    void initSystemDictionaries();
+    void loadHistory();
+    void saveHistory() const;
+    void recordSelection(const std::string& reading, const std::string& word);
+
+    void processRomajiChar(char lowerCh);
+    std::vector<std::string> buildCandidates(const std::string& display, const std::string& key) const;
+};
+
+} // namespace antigravity::mozc

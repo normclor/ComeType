@@ -1,0 +1,4 @@
+-keep class com.antigravity.ime.normal.NormalInputMethodService { *; }
+-keep class com.antigravity.ime.normal.NormalAutoInputMethodService { *; }
+-keep class com.antigravity.ime.normal.ui.settings.NormalSettingsActivity { *; }
+-keep class com.antigravity.ime.normal.mozc.** { *; }
