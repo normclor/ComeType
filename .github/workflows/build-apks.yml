@@ -31,6 +31,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -58,23 +60,38 @@ jobs:
           KEY_ALIAS_VAL: ${{ secrets.SIGNING_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
+          IS_RELEASE="false"
+          if [[ "${{ github.ref_type }}" == "tag" ]] || [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.release_channel }}" != "none" ]]; then
+            IS_RELEASE="true"
+            echo "REQUIRE_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
+          fi
           if [[ -n "$KEYSTORE_B64" ]]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            {
-              echo "SIGNING_STORE_PATH=$RUNNER_TEMP/release.jks"
-              echo "SIGNING_STORE_PASSWORD=$STORE_PASS"
-              echo "SIGNING_KEY_ALIAS=$KEY_ALIAS_VAL"
-              echo "SIGNING_KEY_PASSWORD=$KEY_PASS"
-            } >> "$GITHUB_ENV"
+            echo "SIGNING_STORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            [[ -n "$STORE_PASS" ]] && echo "SIGNING_STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
+            [[ -n "$KEY_ALIAS_VAL" ]] && echo "SIGNING_KEY_ALIAS=$KEY_ALIAS_VAL" >> "$GITHUB_ENV"
+            [[ -n "$KEY_PASS" ]] && echo "SIGNING_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+          elif [[ "$IS_RELEASE" == "true" ]]; then
+            echo "::error::Release builds require GitHub Secrets: RELEASE_KEYSTORE_BASE64, SIGNING_STORE_PASSWORD, SIGNING_KEY_ALIAS, SIGNING_KEY_PASSWORD."
+            exit 1
           fi
 
-      - name: Determine Version Name
+      - name: Determine Version Name & Code
         run: |
+          VERSION_NAME=""
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
-            echo "VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+            VERSION_NAME="${GITHUB_REF_NAME#v}"
           elif [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.release_tag }}" ]]; then
             TAG_INPUT="${{ inputs.release_tag }}"
-            echo "VERSION_NAME=${TAG_INPUT#v}" >> "$GITHUB_ENV"
+            VERSION_NAME="${TAG_INPUT#v}"
+          fi
+          if [[ -n "$VERSION_NAME" ]]; then
+            VERSION_CODE="$(python3 scripts/compute_version_code.py "$VERSION_NAME")"
+            {
+              echo "VERSION_NAME=$VERSION_NAME"
+              echo "VERSION_CODE=$VERSION_CODE"
+            } >> "$GITHUB_ENV"
+            echo "Resolved VERSION_NAME=$VERSION_NAME, VERSION_CODE=$VERSION_CODE"
           fi
 
       - name: Test & Build C₀meType Lite APK
@@ -84,6 +101,30 @@ jobs:
           ./gradlew testDebugUnitTest assembleRelease --no-daemon
           mkdir -p release-dist
           cp app/build/outputs/apk/release/app-release.apk release-dist/ComeType-Lite.apk
+
+      - name: Verify APK Signing & Version Metadata
+        working-directory: ime-light
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          AAPT2="$SDK_ROOT/build-tools/35.0.0/aapt2"
+          APKSIGNER="$SDK_ROOT/build-tools/35.0.0/apksigner"
+          for apk in release-dist/*.apk; do
+            echo "=== $apk ==="
+            BADGING="$("$AAPT2" dump badging "$apk" | head -n 1)"
+            echo "$BADGING"
+            CERTS="$("$APKSIGNER" verify --print-certs "$apk")"
+            echo "$CERTS"
+            if [[ "${REQUIRE_RELEASE_SIGNING:-false}" == "true" ]]; then
+              if echo "$CERTS" | grep -q "CN=Android Debug"; then
+                echo "::error::$apk is signed with Android Debug certificate!"
+                exit 1
+              fi
+              if ! echo "$BADGING" | grep -Eq "versionCode='([2-9]|[1-9][0-9]+)'"; then
+                echo "::error::$apk has missing or non-incremented versionCode: $BADGING"
+                exit 1
+              fi
+            fi
+          done
 
       - name: Upload C₀meType Lite Artifact
         uses: actions/upload-artifact@v4
@@ -95,6 +136,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -122,23 +165,38 @@ jobs:
           KEY_ALIAS_VAL: ${{ secrets.SIGNING_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
+          IS_RELEASE="false"
+          if [[ "${{ github.ref_type }}" == "tag" ]] || [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.release_channel }}" != "none" ]]; then
+            IS_RELEASE="true"
+            echo "REQUIRE_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
+          fi
           if [[ -n "$KEYSTORE_B64" ]]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            {
-              echo "SIGNING_STORE_PATH=$RUNNER_TEMP/release.jks"
-              echo "SIGNING_STORE_PASSWORD=$STORE_PASS"
-              echo "SIGNING_KEY_ALIAS=$KEY_ALIAS_VAL"
-              echo "SIGNING_KEY_PASSWORD=$KEY_PASS"
-            } >> "$GITHUB_ENV"
+            echo "SIGNING_STORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            [[ -n "$STORE_PASS" ]] && echo "SIGNING_STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
+            [[ -n "$KEY_ALIAS_VAL" ]] && echo "SIGNING_KEY_ALIAS=$KEY_ALIAS_VAL" >> "$GITHUB_ENV"
+            [[ -n "$KEY_PASS" ]] && echo "SIGNING_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+          elif [[ "$IS_RELEASE" == "true" ]]; then
+            echo "::error::Release builds require GitHub Secrets: RELEASE_KEYSTORE_BASE64, SIGNING_STORE_PASSWORD, SIGNING_KEY_ALIAS, SIGNING_KEY_PASSWORD."
+            exit 1
           fi
 
-      - name: Determine Version Name
+      - name: Determine Version Name & Code
         run: |
+          VERSION_NAME=""
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
-            echo "VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+            VERSION_NAME="${GITHUB_REF_NAME#v}"
           elif [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.release_tag }}" ]]; then
             TAG_INPUT="${{ inputs.release_tag }}"
-            echo "VERSION_NAME=${TAG_INPUT#v}" >> "$GITHUB_ENV"
+            VERSION_NAME="${TAG_INPUT#v}"
+          fi
+          if [[ -n "$VERSION_NAME" ]]; then
+            VERSION_CODE="$(python3 scripts/compute_version_code.py "$VERSION_NAME")"
+            {
+              echo "VERSION_NAME=$VERSION_NAME"
+              echo "VERSION_CODE=$VERSION_CODE"
+            } >> "$GITHUB_ENV"
+            echo "Resolved VERSION_NAME=$VERSION_NAME, VERSION_CODE=$VERSION_CODE"
           fi
 
       - name: Test & Build C₀meType (SudachiDict Core) APKs
@@ -149,6 +207,30 @@ jobs:
           mkdir -p release-dist
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk release-dist/ComeType-arm64-v8a.apk
           cp app/build/outputs/apk/release/app-universal-release.apk release-dist/ComeType-universal.apk
+
+      - name: Verify APK Signing & Version Metadata
+        working-directory: ime-normal
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          AAPT2="$SDK_ROOT/build-tools/35.0.0/aapt2"
+          APKSIGNER="$SDK_ROOT/build-tools/35.0.0/apksigner"
+          for apk in release-dist/*.apk; do
+            echo "=== $apk ==="
+            BADGING="$("$AAPT2" dump badging "$apk" | head -n 1)"
+            echo "$BADGING"
+            CERTS="$("$APKSIGNER" verify --print-certs "$apk")"
+            echo "$CERTS"
+            if [[ "${REQUIRE_RELEASE_SIGNING:-false}" == "true" ]]; then
+              if echo "$CERTS" | grep -q "CN=Android Debug"; then
+                echo "::error::$apk is signed with Android Debug certificate!"
+                exit 1
+              fi
+              if ! echo "$BADGING" | grep -Eq "versionCode='([2-9]|[1-9][0-9]+)'"; then
+                echo "::error::$apk has missing or non-incremented versionCode: $BADGING"
+                exit 1
+              fi
+            fi
+          done
 
       - name: Upload C₀meType Artifacts
         uses: actions/upload-artifact@v4
@@ -162,6 +244,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Download Built APKs
         uses: actions/download-artifact@v4
@@ -212,30 +296,14 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Generate Checksums & Release Notes
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_BADGE: ${{ steps.meta.outputs.badge }}
+          RELEASE_DESC: ${{ steps.meta.outputs.desc }}
+          RELEASE_NOTES_PATH: release_notes.md
         run: |
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
-          cat << 'EOF' > release_notes.md
-          ## C₀meType (${{ steps.meta.outputs.badge }})
-
-          ${{ steps.meta.outputs.desc }}
-
-          ### 配布ファイル一覧
-          | ファイル名 | 対象・用途 |
-          | --- | --- |
-          | `ComeType-arm64-v8a.apk` | **通常版（実機推奨 / 64bit ARM）** — SudachiDict Core + Mozc OSS 標準内蔵 |
-          | `ComeType-universal.apk` | **通常版（Universal / 全CPU対応）** — SudachiDict Core + Mozc OSS 標準内蔵 |
-          | `ComeType-Lite.apk` | **軽量版（C₀meType Lite）** — 超軽量・定型文連打特化 |
-          | `ComeType-SudachiDict-Full.tsv.gz` | **任意導入用 SudachiDict Full 拡張辞書** — 通常版の「設定 ＞ Mozc・辞書」から追加読み込み可能 |
-          | `SHA256SUMS.txt` | 各ファイルの SHA-256 チェックサム |
-
-          ### 辞書について
-          - **SudachiDict Core（標準内蔵）**: 通常版 APK にあらかじめ統合されています。
-          - **SudachiDict Full（任意導入）**: より多くの固有名詞・新語・専門語を使いたい場合は `ComeType-SudachiDict-Full.tsv.gz` をダウンロードし、アプリ内の「設定 ＞ Mozc・辞書 ＞ SudachiDict Full を導入」から読み込んでください。
-
-          ### ライセンス
-          - 本体: **All Rights Reserved**（AI・機械学習への利用および再配布・二次配布の一切を禁止）
-          - 作成者: **NormC₀lor**
-          EOF
+          python3 scripts/generate_release_notes.py
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
