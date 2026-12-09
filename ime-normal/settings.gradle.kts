@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "AntigravityImeNormal"
+rootProject.name = "ComeType"
 include(":app")

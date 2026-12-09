@@ -984,7 +984,7 @@ void MozcCoreEngine::initSystemDictionaries() {
     };
 
     std::vector<std::string> defaultEn = {
-        "about", "after", "again", "also", "always", "and", "another", "antigravity",
+        "about", "after", "again", "also", "always", "and", "another", "cometype",
         "any", "app", "are", "around", "back", "because", "been", "before", "best",
         "better", "between", "both", "but", "call", "came", "can", "change", "chat",
         "check", "code", "come", "could", "custom", "data", "day", "delete", "design",
