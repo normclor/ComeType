@@ -79,7 +79,8 @@ private:
     void recordSelection(const std::string& reading, const std::string& word);
 
     void processRomajiChar(char lowerCh);
-    std::string buildClauseConversion(const std::string& key) const;
+    std::vector<std::string> buildClauseConversions(const std::string& key, size_t maxResults = 8) const;
+    std::vector<std::string> buildMultiWordPredictions(const std::string& key, size_t maxResults = 10) const;
     std::vector<std::string> buildCandidates(const std::string& display, const std::string& key) const;
 };
 

@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
@@ -79,6 +80,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.antigravity.ime.normal.core.AppIconManager
+import com.antigravity.ime.normal.core.AppIconPreset
 import com.antigravity.ime.normal.core.AutoInputMode
 import com.antigravity.ime.normal.core.BackgroundType
 import com.antigravity.ime.normal.core.GridCellRole
@@ -1450,6 +1453,45 @@ private fun BackgroundAndAppearanceTab(
                     onPrefsChanged()
                 }
             )
+        }
+
+        HorizontalDivider()
+        Text("アプリアイコン変更", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "ホーム画面に表示される C₀meType のアプリアイコンを切り替えられます（反映まで数秒かかる場合があります）。",
+            style = MaterialTheme.typography.bodySmall
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val currentIcon = AppIconPreset.fromId(snap.appIconId)
+            for (preset in AppIconPreset.entries) {
+                FilterChip(
+                    selected = currentIcon == preset,
+                    onClick = {
+                        prefs.setAppIconId(preset.id)
+                        AppIconManager.applyIcon(context, preset)
+                        onPrefsChanged()
+                        onMessage("アプリアイコンを「${preset.label}」に変更しました")
+                    },
+                    leadingIcon = {
+                        Box(
+                            modifier = Modifier
+                                .size(16.dp)
+                                .background(Color(preset.bgColorHex), RoundedCornerShape(4.dp))
+                                .padding(3.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color(preset.accentColorHex), RoundedCornerShape(2.dp))
+                            )
+                        }
+                    },
+                    label = { Text(preset.label) }
+                )
+            }
         }
     }
 }

@@ -82,8 +82,18 @@ def build_fallback_changelog_from_git(tag: str) -> str:
     return "\n".join(parts)
 
 
-def build_release_body(tag: str, badge: str, desc: str) -> str:
+def build_release_body(tag: str, badge: str, desc: str, include_lite: bool = True) -> str:
     changelog = extract_changelog_section(tag) or build_fallback_changelog_from_git(tag)
+    lite_row = (
+        "| `ComeType-Lite.apk` | **軽量版（C₀meType Lite）** — 超軽量・定型文連打特化 |\n"
+        if include_lite
+        else ""
+    )
+    lite_note = (
+        ""
+        if include_lite
+        else "\n> ※ 軽量版（`ComeType-Lite.apk`）は前回リリースから変更がないため、本リリースでは省略しています。\n"
+    )
     return f"""## C₀meType ({badge})
 
 {desc}
@@ -97,10 +107,9 @@ def build_release_body(tag: str, badge: str, desc: str) -> str:
 | --- | --- |
 | `ComeType-arm64-v8a.apk` | **通常版（実機推奨 / 64bit ARM）** — SudachiDict Core + Mozc OSS 標準内蔵 |
 | `ComeType-universal.apk` | **通常版（Universal / 全CPU対応）** — SudachiDict Core + Mozc OSS 標準内蔵 |
-| `ComeType-Lite.apk` | **軽量版（C₀meType Lite）** — 超軽量・定型文連打特化 |
-| `ComeType-SudachiDict-Full.tsv.gz` | **任意導入用 SudachiDict Full 拡張辞書** — 通常版の「設定 ＞ Mozc・辞書」から追加読み込み可能 |
+{lite_row}| `ComeType-SudachiDict-Full.tsv.gz` | **任意導入用 SudachiDict Full 拡張辞書** — 通常版の「設定 ＞ Mozc・辞書」から追加読み込み可能 |
 | `SHA256SUMS.txt` | 各ファイルの SHA-256 チェックサム |
-
+{lite_note}
 ### 辞書について
 - **SudachiDict Core（標準内蔵）**: 通常版 APK にあらかじめ統合されています。
 - **SudachiDict Full（任意導入）**: より多くの固有名詞・新語・専門語を使いたい場合は `ComeType-SudachiDict-Full.tsv.gz` をダウンロードし、アプリ内の「設定 ＞ Mozc・辞書 ＞ SudachiDict Full を導入」から読み込んでください。
@@ -117,8 +126,9 @@ def main() -> None:
     tag = os.environ.get("RELEASE_TAG") or (sys.argv[1] if len(sys.argv) > 1 else "v1.0.0-lts")
     badge = os.environ.get("RELEASE_BADGE", "[Stable]")
     desc = os.environ.get("RELEASE_DESC", "通常リリース版です。")
+    include_lite = os.environ.get("INCLUDE_LITE", "true").strip().lower() == "true"
     out_path = os.environ.get("RELEASE_NOTES_PATH", os.path.join(ROOT, "release_notes.md"))
-    body = build_release_body(tag, badge, desc)
+    body = build_release_body(tag, badge, desc, include_lite=include_lite)
     with open(out_path, "w", encoding="utf-8", newline="\n") as f:
         f.write(body)
     print(f"Generated {out_path} for {tag} ({badge})", flush=True)

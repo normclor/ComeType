@@ -106,7 +106,8 @@ data class NormalPrefsSnapshot(
     val sudachiFullEntryCount: Int = 0,
     val activeProfileId: String = "default",
     val profiles: List<KeyboardProfile> = emptyList(),
-    val clipboardHistoryEnabled: Boolean = true
+    val clipboardHistoryEnabled: Boolean = true,
+    val appIconId: String = AppIconPreset.DEFAULT.id
 ) {
     val activeProfileName: String
         get() = profiles.firstOrNull { it.id == activeProfileId }?.name ?: "デフォルト"
@@ -160,6 +161,7 @@ class NormalPrefs(context: Context) {
         private const val KEY_ACTIVE_PROFILE_ID = "active_profile_id"
         private const val KEY_PROFILES = "profiles"
         private const val KEY_CLIPBOARD_ENABLED = "clipboard_history_enabled"
+        private const val KEY_APP_ICON_ID = "app_icon_id"
         const val MAX_PROFILES = 10
         private fun perKeySlot(cellIndex: Int): String = "per_key_text_$cellIndex"
 
@@ -330,6 +332,7 @@ class NormalPrefs(context: Context) {
             }
             root.put(KEY_PROFILES, profArr)
             root.put(KEY_CLIPBOARD_ENABLED, s.clipboardHistoryEnabled)
+            root.put(KEY_APP_ICON_ID, s.appIconId)
             return root.toString()
         }
 
@@ -385,7 +388,8 @@ class NormalPrefs(context: Context) {
                 autoCustomRandomLines = autoLines,
                 sudachiDictTier = SudachiDictTier.fromId(root.optString(KEY_SUDACHI_TIER, SudachiDictTier.CORE.id)),
                 sudachiFullEntryCount = root.optInt(KEY_SUDACHI_FULL_COUNT, 0).coerceAtLeast(0),
-                clipboardHistoryEnabled = root.optBoolean(KEY_CLIPBOARD_ENABLED, true)
+                clipboardHistoryEnabled = root.optBoolean(KEY_CLIPBOARD_ENABLED, true),
+                appIconId = AppIconPreset.fromId(root.optString(KEY_APP_ICON_ID, AppIconPreset.DEFAULT.id)).id
             )
             val profArr = root.optJSONArray(KEY_PROFILES)
             val loadedProfiles = if (profArr != null && profArr.length() > 0) {
@@ -514,6 +518,9 @@ class NormalPrefs(context: Context) {
     fun setHeightLandscapeDp(dp: Int) = mutate { it.copy(heightLandscapeDp = dp.coerceIn(120, 280)) }
     fun setBottomOffsetDp(dp: Int) = mutate { it.copy(bottomOffsetDp = dp.coerceIn(0, 120)) }
     fun setUltraFastRenderMode(enabled: Boolean) = mutate { it.copy(ultraFastRenderMode = enabled) }
+    fun setAppIconId(id: String) = mutate(broadcast = false, syncActiveProfile = false) {
+        it.copy(appIconId = AppIconPreset.fromId(id).id)
+    }
 
     fun getPerKeyText(cellIndex: Int): String {
         if (cellIndex !in 0 until GridHitTester.MAX_TOTAL_CELLS) return ""

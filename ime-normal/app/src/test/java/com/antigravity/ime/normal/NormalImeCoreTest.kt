@@ -516,4 +516,55 @@ class NormalImeCoreTest {
             tmp.delete()
         }
     }
+
+    @Test
+    fun jvmMozcBackendHandlesMultiWordClausesAndTailPredictions() {
+        val backend = com.antigravity.ime.normal.mozc.JvmMozcBackend()
+        val sampleDict = """
+            きょう	今日	100
+            は	葉	500
+            てんき	天気	100
+            にほんご	日本語	100
+            へんかん	変換	100
+            ありがとう	ありがとう	100
+        """.trimIndent()
+        backend.loadSystemDictionaries(sampleDict, "")
+
+        // 1. Multi-word conversion keeping particle "は" as Hiragana
+        backend.reset()
+        var st = backend.inputChar('k')
+        for (c in "youhatennki") st = backend.inputChar(c)
+        assertTrue(
+            "Expected 今日は天気 in ${st.candidates}",
+            st.candidates.contains("今日は天気")
+        )
+
+        // 2. Multi-word conversion with "の" particle
+        backend.reset()
+        st = backend.inputChar('n')
+        for (c in "ihonngonohennkann") st = backend.inputChar(c)
+        assertTrue(
+            "Expected 日本語の変換 in ${st.candidates}",
+            st.candidates.contains("日本語の変換")
+        )
+
+        // 3. Multi-word + tail predictive completion ("きょうのて" -> "今日の天気")
+        backend.reset()
+        st = backend.inputChar('k')
+        for (c in "younot") st = backend.inputChar(c)
+        st = backend.inputChar('e')
+        assertTrue(
+            "Expected 今日の天気 in ${st.candidates}",
+            st.candidates.contains("今日の天気")
+        )
+
+        // 4. Pending-romaji consonant prefix expansion ("arigat" -> "ありがとう")
+        backend.reset()
+        st = backend.inputChar('a')
+        for (c in "rigat") st = backend.inputChar(c)
+        assertTrue(
+            "Expected ありがとう in ${st.candidates}",
+            st.candidates.contains("ありがとう")
+        )
+    }
 }

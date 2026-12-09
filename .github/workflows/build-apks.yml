@@ -27,7 +27,37 @@ permissions:
   contents: write
 
 jobs:
+  check-lite:
+    runs-on: ubuntu-latest
+    outputs:
+      include_lite: ${{ steps.check.outputs.include_lite }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check if ime-light changed since previous tag
+        id: check
+        run: |
+          CUR_TAG=""
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            CUR_TAG="${GITHUB_REF_NAME}"
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.release_tag }}" ]]; then
+            CUR_TAG="${{ inputs.release_tag }}"
+          fi
+          PREV_TAG="$(git tag --list 'v*' --sort=-version:refname | { if [[ -n "$CUR_TAG" ]]; then grep -Fxv "$CUR_TAG"; else cat; fi; } | head -n 1 || true)"
+          if [[ -z "$PREV_TAG" ]]; then
+            echo "include_lite=true" >> "$GITHUB_OUTPUT"
+            echo "No previous tag found -> include_lite=true"
+          elif git diff --quiet "$PREV_TAG" HEAD -- ime-light/app/src; then
+            echo "include_lite=false" >> "$GITHUB_OUTPUT"
+            echo "No diff in ime-light/app/src vs $PREV_TAG -> include_lite=false"
+          else
+            echo "include_lite=true" >> "$GITHUB_OUTPUT"
+            echo "Detected diff in ime-light/app/src vs $PREV_TAG -> include_lite=true"
+          fi
+
   build-light:
+    needs: [ check-lite ]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -127,6 +157,7 @@ jobs:
           done
 
       - name: Upload C₀meType Lite Artifact
+        if: needs.check-lite.outputs.include_lite == 'true' || (github.ref_type != 'tag' && (github.event_name != 'workflow_dispatch' || inputs.release_channel == 'none'))
         uses: actions/upload-artifact@v4
         with:
           name: ComeType-Lite-apks
@@ -239,7 +270,7 @@ jobs:
           path: ime-normal/release-dist/*.apk
 
   release:
-    needs: [ build-light, build-normal ]
+    needs: [ check-lite, build-light, build-normal ]
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_channel != 'none')
     runs-on: ubuntu-latest
     steps:
@@ -301,8 +332,9 @@ jobs:
           RELEASE_BADGE: ${{ steps.meta.outputs.badge }}
           RELEASE_DESC: ${{ steps.meta.outputs.desc }}
           RELEASE_NOTES_PATH: release_notes.md
+          INCLUDE_LITE: ${{ needs.check-lite.outputs.include_lite }}
         run: |
-          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          (cd release-assets && rm -f SHA256SUMS.txt && sha256sum * > SHA256SUMS.txt)
           python3 scripts/generate_release_notes.py
 
       - name: Clean Up Existing/Draft Releases for Tag
@@ -327,9 +359,37 @@ jobs:
           body_path: release_notes.md
           prerelease: ${{ steps.meta.outputs.prerelease }}
           make_latest: ${{ steps.meta.outputs.make_latest }}
-          files: |
-            release-assets/ComeType-arm64-v8a.apk
-            release-assets/ComeType-universal.apk
-            release-assets/ComeType-Lite.apk
-            release-assets/ComeType-SudachiDict-Full.tsv.gz
-            release-assets/SHA256SUMS.txt
+          files: release-assets/*
+
+      - name: Prune Unchanged Lite APKs from Earlier Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+
+          repo = os.environ["REPO"]
+          raw = subprocess.check_output(["gh", "api", "--paginate", f"repos/{repo}/releases"], text=True)
+          releases = json.loads(raw)
+          releases = [r for r in releases if not r.get("draft") and r.get("tag_name")]
+          releases.sort(key=lambda r: r.get("created_at") or "")
+
+          prev_tag = None
+          for r in releases:
+              tag = r["tag_name"]
+              if prev_tag is not None:
+                  same_lite = subprocess.run(
+                      ["git", "diff", "--quiet", prev_tag, tag, "--", "ime-light/app/src"]
+                  ).returncode == 0
+                  if same_lite:
+                      for asset in r.get("assets", []):
+                          if asset.get("name") == "ComeType-Lite.apk":
+                              aid = asset["id"]
+                              print(f"Pruning unchanged ComeType-Lite.apk (asset {aid}) from {tag} (same as {prev_tag})")
+                              subprocess.run(
+                                  ["gh", "api", "-X", "DELETE", f"repos/{repo}/releases/assets/{aid}"],
+                                  check=True,
+                              )
+              prev_tag = tag
+          PY

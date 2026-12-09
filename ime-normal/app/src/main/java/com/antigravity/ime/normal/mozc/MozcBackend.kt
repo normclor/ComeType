@@ -366,17 +366,54 @@ class JvmMozcBackend : MozcBackend {
             }
         }
         if (japaneseMode) {
+            val prefixHits = ArrayList<Triple<String, String, Int>>()
+            var scanned = 0
             for (e in systemJp) {
+                if (!e.reading.startsWith(key)) continue
                 if (e.reading == key) {
                     hasExactMatch = true
-                    add(e.word, 7500 - (e.cost / 2).coerceAtMost(3500))
-                } else if (e.reading.startsWith(key)) {
-                    add(e.word, 5500 - (e.cost / 2).coerceAtMost(2500) - e.reading.length * 20)
+                    add(e.word, 7800 - (e.cost / 2).coerceAtMost(3500))
+                } else if (scanned < 8000) {
+                    val lenDelta = e.reading.length - key.length
+                    val pScore = 5800 - (e.cost / 2).coerceAtMost(2500) - lenDelta * 15
+                    prefixHits.add(Triple(e.word, e.reading, pScore))
+                    scanned++
                 }
             }
-            if (!hasExactMatch && key.length >= 3) {
-                val clausal = buildClauseConversion(key)
-                if (clausal.isNotEmpty() && clausal != key) add(clausal, 6800)
+            prefixHits.sortByDescending { it.third }
+            for (hit in prefixHits.take(24)) {
+                add(hit.first, hit.third)
+            }
+            if (pendingRomaji.isNotEmpty() && pendingRomaji.toString() != "n") {
+                val pStr = pendingRomaji.toString()
+                val kanaPrefixes = romajiMap.entries
+                    .filter { it.key.startsWith(pStr) }
+                    .sortedBy { it.key.length }
+                    .map { committedHiragana.toString() + it.value }
+                    .distinct()
+                    .take(10)
+                for (kp in kanaPrefixes) {
+                    var pScanned = 0
+                    for (e in systemJp) {
+                        if (!e.reading.startsWith(kp)) continue
+                        val sc = (if (e.reading == kp) 6300 else 5400) - (e.cost / 2).coerceAtMost(2400)
+                        add(e.word, sc)
+                        if (++pScanned >= 400) break
+                    }
+                }
+            }
+            if (key.length >= 2) {
+                val clauses = buildClauseConversions(key, 8)
+                val baseClauseScore = if (hasExactMatch) 6600 else 7200
+                clauses.forEachIndexed { idx, w ->
+                    add(w, baseClauseScore - idx * 140)
+                }
+            }
+            if (key.length >= 3) {
+                val multiPreds = buildMultiWordPredictions(key, 10)
+                multiPreds.forEachIndexed { idx, w ->
+                    add(w, 6100 - idx * 110)
+                }
             }
             add(key, 3000)
             val kata = buildString {
@@ -392,41 +429,142 @@ class JvmMozcBackend : MozcBackend {
                 }
             }
         }
-        val cands = scored.entries.sortedByDescending { it.value }.map { it.key }.take(30)
+        val cands = scored.entries.sortedByDescending { it.value }.map { it.key }.take(40)
         return MozcCompositionState(display, cands)
     }
 
-    private fun buildClauseConversion(key: String): String {
-        val sb = StringBuilder()
-        var pos = 0
-        while (pos < key.length) {
-            val rem = key.substring(pos)
-            var bestWord = ""
-            var bestLen = 0
+    private fun isHiraganaWord(s: String): Boolean =
+        s.isNotEmpty() && s.all { it in '\u3041'..'\u3096' }
+
+    private val particleCosts = mapOf(
+        "は" to 200, "が" to 200, "を" to 200, "に" to 200, "の" to 200,
+        "で" to 200, "と" to 210, "も" to 210, "へ" to 220, "や" to 230,
+        "か" to 230, "ね" to 240, "よ" to 240, "な" to 240, "わ" to 250,
+        "さ" to 260, "て" to 220, "た" to 220, "だ" to 220,
+        "から" to 240, "まで" to 240, "より" to 260, "けど" to 250, "けれど" to 260,
+        "ので" to 240, "のに" to 250, "って" to 240, "です" to 220, "ます" to 220,
+        "ました" to 230, "ません" to 240, "ない" to 250, "たい" to 250,
+        "する" to 260, "した" to 250, "して" to 250, "いる" to 260, "いた" to 260,
+        "ある" to 260, "あった" to 270, "なる" to 270, "なった" to 270,
+        "れる" to 280, "られる" to 280, "せる" to 290, "させる" to 290,
+        "できる" to 270, "ください" to 260, "ほしい" to 280,
+        "かも" to 280, "かな" to 280, "だよ" to 260, "だね" to 260,
+        "よね" to 260, "ですよ" to 250, "ですね" to 250, "ですか" to 250,
+        "ますか" to 250, "ながら" to 280, "ばかり" to 290, "だけ" to 260,
+        "しか" to 270, "くらい" to 280, "ぐらい" to 280, "など" to 270,
+        "とか" to 270, "でも" to 260, "だけど" to 270,
+        "ている" to 250, "ていた" to 250, "ておく" to 270, "てみる" to 270,
+        "てくる" to 270, "ていく" to 270, "ちゃう" to 290, "じゃう" to 290,
+        "なきゃ" to 300
+    )
+
+    private val singleParticles = setOf(
+        "は", "が", "を", "に", "の", "で", "と", "も", "へ", "や",
+        "か", "ね", "よ", "な", "わ", "さ", "て", "た", "だ"
+    )
+
+    private fun buildClauseConversions(key: String, maxResults: Int = 8): List<String> {
+        val n = key.length
+        if (n < 2) return emptyList()
+        val beamWidth = 10
+        val segPenalty = 1600
+        data class BeamState(val text: String, val cost: Int)
+        data class Edge(val nextIdx: Int, val word: String, val cost: Int)
+
+        val beams = Array(n + 1) { mutableListOf<BeamState>() }
+        beams[0].add(BeamState("", 0))
+
+        for (i in 0 until n) {
+            if (beams[i].isEmpty()) continue
+            val edges = ArrayList<Edge>()
+            val maxSpan = minOf(12, n - i)
+
+            for (span in 1..minOf(4, maxSpan)) {
+                val sub = key.substring(i, i + span)
+                particleCosts[sub]?.let { edges.add(Edge(i + span, sub, it)) }
+            }
             for (e in userDict) {
-                if (e.reading.length > bestLen && rem.startsWith(e.reading)) {
-                    bestLen = e.reading.length
-                    bestWord = e.word
+                if (e.reading.isNotEmpty() && e.word.isNotEmpty() && key.startsWith(e.reading, i)) {
+                    edges.add(Edge(i + e.reading.length, e.word, 100))
                 }
             }
-            val maxTry = rem.length.coerceAtMost(12)
-            for (len in maxTry downTo (bestLen + 1)) {
-                val probe = rem.substring(0, len)
-                val hit = systemJp.firstOrNull { it.reading == probe }
-                if (hit != null) {
-                    bestLen = len
-                    bestWord = hit.word
-                    break
+            for (span in 1..maxSpan) {
+                val probe = key.substring(i, i + span)
+                var taken = 0
+                for (e in systemJp) {
+                    if (e.reading == probe) {
+                        var c = e.cost.coerceIn(50, 6000)
+                        if (span == 1 && probe in singleParticles && !isHiraganaWord(e.word)) {
+                            c += 2400
+                        }
+                        if (learningEnabled) {
+                            historyBoost["$probe\t${e.word}"]?.let { c -= (it * 300).coerceAtMost(1500) }
+                        }
+                        edges.add(Edge(i + span, e.word, c))
+                        if (++taken >= 5) break
+                    }
                 }
             }
-            if (bestLen > 0) {
-                sb.append(bestWord)
-                pos += bestLen
-            } else {
-                sb.append(key[pos])
-                pos += 1
+            edges.add(Edge(i + 1, key.substring(i, i + 1), 4800))
+
+            for (st in beams[i]) {
+                for (edge in edges) {
+                    beams[edge.nextIdx].add(BeamState(st.text + edge.word, st.cost + edge.cost + segPenalty))
+                }
+            }
+            val nextBeam = beams[i + 1]
+            if (nextBeam.isNotEmpty()) {
+                nextBeam.sortBy { it.cost }
+                val seen = HashSet<String>()
+                val dedup = ArrayList<BeamState>(beamWidth)
+                for (bs in nextBeam) {
+                    if (seen.add(bs.text)) {
+                        dedup.add(bs)
+                        if (dedup.size >= beamWidth) break
+                    }
+                }
+                beams[i + 1] = dedup
             }
         }
-        return sb.toString()
+        return beams[n].map { it.text }.filter { it.isNotEmpty() && it != key }.take(maxResults)
+    }
+
+    private fun buildMultiWordPredictions(key: String, maxResults: Int = 10): List<String> {
+        val n = key.length
+        if (n < 3) return emptyList()
+        val out = ArrayList<String>()
+        val seen = HashSet<String>()
+        val minSplit = maxOf(1, n - 5)
+        for (p in (n - 1) downTo minSplit) {
+            val prefix = key.substring(0, p)
+            val tail = key.substring(p)
+            val convPrefix = userDict.firstOrNull { it.reading == prefix }?.word
+                ?: systemJp.firstOrNull { it.reading == prefix }?.word
+                ?: (if (p >= 2) buildClauseConversions(prefix, 1).firstOrNull() else null)
+                ?: continue
+
+            val tailCands = ArrayList<Pair<String, Int>>()
+            for (e in userDict) {
+                if (e.reading.startsWith(tail)) tailCands.add(e.word to -1000)
+            }
+            var scanned = 0
+            for (e in systemJp) {
+                if (!e.reading.startsWith(tail)) continue
+                val lenDelta = e.reading.length - tail.length
+                tailCands.add(e.word to (e.cost + lenDelta * 40))
+                if (++scanned >= 2000) break
+            }
+            tailCands.sortBy { it.second }
+            var addedForSplit = 0
+            for ((tw, _) in tailCands) {
+                val combined = convPrefix + tw
+                if (seen.add(combined)) {
+                    out.add(combined)
+                    if (out.size >= maxResults) return out
+                    if (++addedForSplit >= 3) break
+                }
+            }
+        }
+        return out
     }
 }
