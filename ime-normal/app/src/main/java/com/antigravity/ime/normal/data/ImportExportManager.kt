@@ -103,7 +103,7 @@ object ImportExportManager {
 
     fun exportCustomDictTsv(entries: List<CustomDictEntryEntity>): String {
         val sb = StringBuilder()
-        sb.append("# Antigravity IME Custom Dictionary (Gboard / Google Japanese Input TSV)\n")
+        sb.append("# C₀meType Custom Dictionary (Gboard / Google Japanese Input TSV)\n")
         for (e in entries) {
             val r = e.reading.replace("\t", " ").replace("\n", "")
             val w = e.word.replace("\t", " ").replace("\n", "")

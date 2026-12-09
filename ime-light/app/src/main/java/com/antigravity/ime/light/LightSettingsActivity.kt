@@ -231,7 +231,7 @@ class LightSettingsActivity : Activity() {
 
         // Auto-Input Keyboard Settings
         root.addView(makeSectionHeader("自動入力キーボード設定（開いた瞬間に自動入力）"))
-        root.addView(makeSubtitle("IME切替で『Antigravity 軽量・自動入力キーボード』を選ぶと、開いた瞬間に下の設定内容が自動入力されます。"))
+        root.addView(makeSubtitle("IME切替で『C₀meType Lite Auto』を選ぶと、開いた瞬間に下の設定内容が自動入力されます。"))
         val autoModeGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
         val rbAutoFixed = RadioButton(this).apply {
             id = View.generateViewId()
