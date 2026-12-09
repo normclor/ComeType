@@ -461,7 +461,7 @@ private fun BasicAndSpecialCharsTab(
         HorizontalDivider()
         Text("自動入力キーボード設定（開いた瞬間に自動入力）", style = MaterialTheme.typography.titleMedium)
         Text(
-            "IME切替で『Antigravity 通常・自動入力キーボード』を選ぶと、開いた瞬間に自動入力します。",
+            "IME切替で『C₀meType Auto』を選ぶと、開いた瞬間に自動入力します。",
             style = MaterialTheme.typography.bodySmall
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -778,7 +778,7 @@ private fun TextPoolTab(
             ) { Text("一括", fontSize = 11.sp) }
             OutlinedButton(
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                onClick = { exportLauncher.launch("antigravity_pool.json") }
+                onClick = { exportLauncher.launch("cometype_pool.json") }
             ) { Text("書出", fontSize = 11.sp) }
             OutlinedButton(
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
