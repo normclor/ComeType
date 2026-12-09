@@ -1094,11 +1094,19 @@ private fun MozcAndDictTab(
         HorizontalDivider()
         Text("固有名詞・拡張辞書マネージャー（NEologd / SKK / TSV対応）", fontWeight = FontWeight.Bold)
         Text(
-            "MeCab/NEologd CSV(.csv/.gz)・SKK-JISYO・Mozc/Gboard TSV を追加して固有名詞変換を強化できます",
+            "GitHub Releases から配布中の NEologd/MeCab 辞書（ComeType-NEologd-MeCab.tsv.gz）や、手持ちの MeCab CSV / SKK-JISYO / Mozc TSV を読み込めます",
             style = MaterialTheme.typography.bodySmall
         )
-        Button(onClick = { extraDictLauncher.launch(arrayOf("*/*")) }) {
-            Text("固有名詞・外部辞書を追加 (.csv / .tsv / .gz / SKK)")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Button(onClick = { extraDictLauncher.launch(arrayOf("*/*")) }) {
+                Text("NEologd/MeCab・外部辞書を導入 (.tsv.gz / .csv / .tsv / SKK)", fontSize = 12.sp)
+            }
+            OutlinedButton(onClick = {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/normclor/ComeType/releases"))
+                context.startActivity(intent)
+            }) {
+                Text("GitHub Releases から NEologd/MeCab 辞書を取得", fontSize = 12.sp)
+            }
         }
         extraDicts.forEach { dict ->
             Row(

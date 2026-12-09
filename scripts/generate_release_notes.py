@@ -108,11 +108,13 @@ def build_release_body(tag: str, badge: str, desc: str, include_lite: bool = Tru
 | `ComeType-arm64-v8a.apk` | **通常版（実機推奨 / 64bit ARM）** — SudachiDict Core + Mozc OSS 標準内蔵 |
 | `ComeType-universal.apk` | **通常版（Universal / 全CPU対応）** — SudachiDict Core + Mozc OSS 標準内蔵 |
 {lite_row}| `ComeType-SudachiDict-Full.tsv.gz` | **任意導入用 SudachiDict Full 拡張辞書** — 通常版の「設定 ＞ Mozc・辞書」から追加読み込み可能 |
+| `ComeType-NEologd-MeCab.tsv.gz` | **任意導入用 NEologd / MeCab 固有名詞辞書** — 通常版の「設定 ＞ Mozc・辞書」から追加読み込み可能 |
 | `SHA256SUMS.txt` | 各ファイルの SHA-256 チェックサム |
 {lite_note}
 ### 辞書について
 - **SudachiDict Core（標準内蔵）**: 通常版 APK にあらかじめ統合されています。
-- **SudachiDict Full（任意導入）**: より多くの固有名詞・新語・専門語を使いたい場合は `ComeType-SudachiDict-Full.tsv.gz` をダウンロードし、アプリ内の「設定 ＞ Mozc・辞書 ＞ SudachiDict Full を導入」から読み込んでください。
+- **SudachiDict Full（任意導入）**: より多くの語彙を使いたい場合は `ComeType-SudachiDict-Full.tsv.gz` をダウンロードし、アプリ内の「設定 ＞ Mozc・辞書 ＞ SudachiDict Full を導入」から読み込んでください。
+- **NEologd / MeCab 辞書（任意導入）**: 固有名詞・新語を強化したい場合は `ComeType-NEologd-MeCab.tsv.gz` をダウンロードし、アプリ内の「設定 ＞ Mozc・辞書 ＞ NEologd/MeCab・外部辞書を導入」から読み込んでください。
 
 ### リンク・ライセンス
 - 公式サイト（使い方・Q&A）: https://cometype.unl-web.org
