@@ -281,7 +281,7 @@ jobs:
             DESC="新機能の先行テスト向け **ベータ版（Pre-release）** です。安定性を重視する場合は **LTS版** をご利用ください。"
           elif [[ "$LOWER_TAG" == *"lts"* || "$CHANNEL" == "lts" ]]; then
             IS_PRERELEASE="false"
-            MAKE_LATEST="true"
+            MAKE_LATEST="false"
             BADGE="[LTS]"
             DESC="長期サポート・安定運用向けの **LTS版（Long Term Support）** です。初めての方・通常利用はこちらを推奨します。"
           fi
@@ -304,6 +304,20 @@ jobs:
         run: |
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
           python3 scripts/generate_release_notes.py
+
+      - name: Clean Up Existing/Draft Releases for Tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          gh api --paginate "repos/${{ github.repository }}/releases" \
+            --jq ".[] | select(.tag_name == \"$RELEASE_TAG\" or (.draft == true and ((.name // \"\") | contains(\"$RELEASE_TAG\")))) | .id" \
+            | while read -r rid; do
+                if [[ -n "$rid" ]]; then
+                  echo "Deleting stale release/draft $rid for $RELEASE_TAG..."
+                  gh api -X DELETE "repos/${{ github.repository }}/releases/$rid"
+                fi
+              done
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
