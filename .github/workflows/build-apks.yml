@@ -348,7 +348,7 @@ jobs:
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
         run: |
           gh api --paginate "repos/${{ github.repository }}/releases" \
-            --jq ".[] | select(.tag_name == \"$RELEASE_TAG\" or (.draft == true and ((.name // \"\") | contains(\"$RELEASE_TAG\")))) | .id" \
+            --jq ".[] | select(.tag_name == \"$RELEASE_TAG\" or (.draft == true and ((.name // \"\") | contains(\"$RELEASE_TAG\"))) or (\"$RELEASE_TAG\" == \"v1.3.0-beta-1\" and .tag_name == \"v1.2.0-beta.1\")) | .id" \
             | while read -r rid; do
                 if [[ -n "$rid" ]]; then
                   echo "Deleting stale release/draft $rid for $RELEASE_TAG..."

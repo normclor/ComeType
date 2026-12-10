@@ -1,6 +1,6 @@
 # Changelog
 
-## [v1.2.0-beta.1]
+## [v1.3.0-beta-1]
 
 ### 追加した要素
 - **「キーボード描写を減らす（最速モード）」の追加（通常版 Auto / Lite Auto）**: 設定から ON にすると、`C₀meType Auto` / `C₀meType Lite Auto` でキーや背景を一切表示・再描画せず、`onStartInput()` 時点で即座にメッセージを自動入力するヘッドレス最速モードを追加しました。

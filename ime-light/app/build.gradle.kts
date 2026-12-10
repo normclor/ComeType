@@ -4,7 +4,7 @@ plugins {
 }
 
 fun computeVersionCode(versionName: String): Int {
-    val regex = Regex("""^v?(\d+)\.(\d+)\.(\d+)(?:[-.]?(alpha|beta|rc)\.?(\d+))?(?:[-.]?lts)?$""", RegexOption.IGNORE_CASE)
+    val regex = Regex("""^v?(\d+)\.(\d+)\.(\d+)(?:[-.]?(alpha|beta|rc)[-.]?(\d+))?(?:[-.]?lts)?$""", RegexOption.IGNORE_CASE)
     val match = regex.matchEntire(versionName.trim()) ?: return 1
     val major = match.groupValues[1].toInt()
     val minor = match.groupValues[2].toInt()
