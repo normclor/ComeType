@@ -8,6 +8,8 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Trace
 import android.text.InputType
 import android.view.View
@@ -25,6 +27,7 @@ import android.widget.LinearLayout
 class LightAutoInputMethodService : InputMethodService() {
 
     private lateinit var prefs: LightPrefs
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var snapshot: LightSnapshot = LightSnapshot(
         activeText = "",
         isDarkTheme = true,
@@ -39,6 +42,8 @@ class LightAutoInputMethodService : InputMethodService() {
     private var lastNavBarBottomPx: Int = 0
     private var lastConfigModified: Long = -1L
     private var lastAutoChosen: String? = null
+    @Volatile
+    private var committedInCurrentInput: Boolean = false
 
     private val configReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -77,7 +82,36 @@ class LightAutoInputMethodService : InputMethodService() {
 
     override fun onEvaluateFullscreenMode(): Boolean = false
 
+    override fun onEvaluateInputViewShown(): Boolean {
+        if (snapshot.autoReduceKeyboardRender) return false
+        return super.onEvaluateInputViewShown()
+    }
+
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        committedInCurrentInput = false
+        if (!restarting && attribute != null && attribute.inputType != 0) {
+            triggerAutoCommit(isRestarting = false, isPassword = isPasswordInput(attribute.inputType))
+        }
+        mainHandler.post {
+            val mod = prefs.configLastModified()
+            if (mod != lastConfigModified) {
+                lastConfigModified = mod
+                reloadSnapshot()
+            }
+        }
+    }
+
     override fun onCreateInputView(): View {
+        if (snapshot.autoReduceKeyboardRender) {
+            rootLayout = null
+            gridView = null
+            bottomSpacerView = null
+            return View(this).apply {
+                layoutParams = ViewGroup.LayoutParams(0, 0)
+                visibility = View.GONE
+            }
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutTransition = null
@@ -124,16 +158,26 @@ class LightAutoInputMethodService : InputMethodService() {
         Trace.beginSection("LightAutoIME.onStartInputView")
         try {
             super.onStartInputView(info, restarting)
+            if (snapshot.autoReduceKeyboardRender) {
+                if (!committedInCurrentInput) {
+                    triggerAutoCommit(isRestarting = restarting, isPassword = isPasswordInput(info?.inputType ?: 0))
+                }
+                return
+            }
             disableWindowAnimations()
-            val mod = prefs.configLastModified()
-            if (mod != lastConfigModified) {
-                lastConfigModified = mod
-                reloadSnapshot()
+            if (!committedInCurrentInput) {
+                triggerAutoCommit(isRestarting = restarting, isPassword = isPasswordInput(info?.inputType ?: 0))
             }
-            if (lastNavBarBottomPx == 0) {
-                rootLayout?.requestApplyInsets()
+            mainHandler.post {
+                val mod = prefs.configLastModified()
+                if (mod != lastConfigModified) {
+                    lastConfigModified = mod
+                    reloadSnapshot()
+                }
+                if (lastNavBarBottomPx == 0) {
+                    rootLayout?.requestApplyInsets()
+                }
             }
-            triggerAutoCommit(isRestarting = restarting, isPassword = isPasswordInput(info?.inputType ?: 0))
         } finally {
             Trace.endSection()
         }
@@ -154,6 +198,7 @@ class LightAutoInputMethodService : InputMethodService() {
             randomCandidates = snapshot.autoRandomCandidates,
             lastChosen = lastAutoChosen
         ) ?: return
+        committedInCurrentInput = true
         lastAutoChosen = text
         currentInputConnection?.commitText(text, 1)
     }
@@ -181,12 +226,19 @@ class LightAutoInputMethodService : InputMethodService() {
     }
 
     private fun reloadSnapshot() {
+        val prevReduced = snapshot.autoReduceKeyboardRender
         lastConfigModified = prefs.configLastModified()
         snapshot = prefs.snapshot()
-        applyCurrentSnapshot()
+        if (prevReduced != snapshot.autoReduceKeyboardRender) {
+            updateInputViewShown()
+            setInputView(onCreateInputView())
+        } else {
+            applyCurrentSnapshot()
+        }
     }
 
     private fun applyCurrentSnapshot() {
+        if (snapshot.autoReduceKeyboardRender) return
         val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         gridView?.applySnapshot(snapshot, isLandscape)
         val bgColor = if (snapshot.isDarkTheme) Color.BLACK else Color.WHITE

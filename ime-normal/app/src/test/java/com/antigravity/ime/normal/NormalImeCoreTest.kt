@@ -296,7 +296,8 @@ class NormalImeCoreTest {
             perKeyTexts = perKey,
             autoInputMode = AutoInputMode.CUSTOM_RANDOM,
             autoFixedText = "自動テスト",
-            autoCustomRandomLines = listOf("候補A", "候補B")
+            autoCustomRandomLines = listOf("候補A", "候補B"),
+            autoReduceKeyboardRender = true
         )
         val restored = NormalPrefs.deserializeSnapshot(NormalPrefs.serializeSnapshot(orig))
         val expected = orig.copy(profiles = listOf(NormalPrefs.snapshotToProfile(orig, "default", "デフォルト")))

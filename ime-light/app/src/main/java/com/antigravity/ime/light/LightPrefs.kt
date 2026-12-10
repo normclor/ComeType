@@ -18,7 +18,8 @@ data class LightSnapshot(
     val bottomOffsetDp: Int,
     val perKeyTexts: List<String>,
     val autoInputRandomMode: Boolean = false,
-    val autoRandomCandidates: List<String> = emptyList()
+    val autoRandomCandidates: List<String> = emptyList(),
+    val autoReduceKeyboardRender: Boolean = false
 )
 
 /**
@@ -55,7 +56,8 @@ class LightPrefs(context: Context) {
             bottomOffsetDp: Int,
             perKeyTexts: List<String>,
             autoInputRandomMode: Boolean = false,
-            autoRandomCandidates: List<String> = emptyList()
+            autoRandomCandidates: List<String> = emptyList(),
+            autoReduceKeyboardRender: Boolean = false
         ): String {
             val root = JSONObject()
             root.put("selectedSlot", selectedSlot.coerceIn(0, SLOT_COUNT - 1))
@@ -64,6 +66,7 @@ class LightPrefs(context: Context) {
             root.put("heightLandscapeDp", heightLandscapeDp.coerceIn(120, 280))
             root.put("bottomOffsetDp", bottomOffsetDp.coerceIn(0, 120))
             root.put("autoInputRandomMode", autoInputRandomMode)
+            root.put("autoReduceKeyboardRender", autoReduceKeyboardRender)
             val autoArr = JSONArray()
             for (line in autoRandomCandidates) {
                 if (line.isNotEmpty()) autoArr.put(clampText(line))
@@ -105,7 +108,8 @@ class LightPrefs(context: Context) {
                 bottomOffsetDp = root.optInt("bottomOffsetDp", 8).coerceIn(0, 120),
                 perKeyTexts = perKey,
                 autoInputRandomMode = root.optBoolean("autoInputRandomMode", false),
-                autoRandomCandidates = autoCands
+                autoRandomCandidates = autoCands,
+                autoReduceKeyboardRender = root.optBoolean("autoReduceKeyboardRender", false)
             )
         }
     }
@@ -226,6 +230,10 @@ class LightPrefs(context: Context) {
     fun getAutoInputRandomMode(): Boolean = readRoot().optBoolean("autoInputRandomMode", false)
 
     fun setAutoInputRandomMode(random: Boolean) = mutate { it.put("autoInputRandomMode", random) }
+
+    fun getAutoReduceKeyboardRender(): Boolean = readRoot().optBoolean("autoReduceKeyboardRender", false)
+
+    fun setAutoReduceKeyboardRender(enabled: Boolean) = mutate { it.put("autoReduceKeyboardRender", enabled) }
 
     fun getAutoRandomCandidates(): List<String> {
         val arr = readRoot().optJSONArray("autoRandomCandidates") ?: return emptyList()

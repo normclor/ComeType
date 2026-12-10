@@ -119,7 +119,8 @@ class LightImeCoreTest {
             heightPortraitDp = 260,
             heightLandscapeDp = 180,
             bottomOffsetDp = 16,
-            perKeyTexts = perKey
+            perKeyTexts = perKey,
+            autoReduceKeyboardRender = true
         )
         val snap = LightPrefs.deserializeToSnapshot(json)
         assertEquals("スロット2\u2029", snap.activeText)
@@ -129,6 +130,7 @@ class LightImeCoreTest {
         assertEquals(16, snap.bottomOffsetDp)
         assertEquals("左上", snap.perKeyTexts[0])
         assertEquals("右下 \u200C", snap.perKeyTexts[44])
+        assertTrue(snap.autoReduceKeyboardRender)
     }
 
     @Test

@@ -49,7 +49,12 @@ import kotlinx.coroutines.launch
 class NormalAutoInputMethodService : InputMethodService() {
 
     private lateinit var prefs: NormalPrefs
-    private lateinit var repository: ImeDataRepository
+    @Volatile
+    private var repositoryInitialized = false
+    private val repository: ImeDataRepository by lazy {
+        repositoryInitialized = true
+        ImeDataRepository.getInstance(this)
+    }
     private val undoTracker = UndoTracker()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -62,6 +67,9 @@ class NormalAutoInputMethodService : InputMethodService() {
     private var currentImeOptions: Int = 0
     private var activeFieldOverride: FieldOverride = FieldOverride.NONE
     private var isInputViewVisible: Boolean = false
+    @Volatile
+    private var committedInCurrentInput: Boolean = false
+    private var lastUndoEnabled: Boolean? = null
 
     private var rootContainer: FrameLayout? = null
     private var bgLayer: BackgroundMediaLayer? = null
@@ -74,7 +82,7 @@ class NormalAutoInputMethodService : InputMethodService() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 NormalPrefs.ACTION_CONFIG_CHANGED -> reloadPrefsAndApply()
-                ImeDataRepository.ACTION_POOL_CHANGED -> repository.refreshTextPoolAsync()
+                ImeDataRepository.ACTION_POOL_CHANGED -> if (repositoryInitialized) repository.refreshTextPoolAsync()
             }
         }
     }
@@ -85,10 +93,8 @@ class NormalAutoInputMethodService : InputMethodService() {
             setTheme(R.style.NoAnimInputMethodTheme)
             super.onCreate()
             prefs = NormalPrefs(this)
-            repository = ImeDataRepository.getInstance(this)
             snap = prefs.snapshot()
             lastConfigModified = prefs.configLastModified()
-            lastDbSyncModified = repository.syncStampLastModified()
 
             val filter = IntentFilter().apply {
                 addAction(NormalPrefs.ACTION_CONFIG_CHANGED)
@@ -126,7 +132,50 @@ class NormalAutoInputMethodService : InputMethodService() {
 
     override fun onEvaluateFullscreenMode(): Boolean = false
 
+    override fun onEvaluateInputViewShown(): Boolean {
+        val s = snap ?: prefs.snapshot()
+        if (s.autoReduceKeyboardRender) return false
+        return super.onEvaluateInputViewShown()
+    }
+
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        committedInCurrentInput = false
+        currentImeOptions = attribute?.imeOptions ?: 0
+        activeFieldOverride = InputFieldClassifier.classify(attribute?.inputType ?: 0)
+        if (!restarting && attribute != null && attribute.inputType != 0) {
+            triggerAutoCommit(isRestarting = false)
+        }
+        mainHandler.post {
+            val cfgMod = prefs.configLastModified()
+            if (cfgMod != lastConfigModified || snap == null) {
+                lastConfigModified = cfgMod
+                reloadPrefsAndApply()
+            }
+            if (repositoryInitialized) {
+                val dbMod = repository.syncStampLastModified()
+                if (dbMod != lastDbSyncModified) {
+                    lastDbSyncModified = dbMod
+                    repository.refreshTextPoolAsync()
+                }
+            }
+        }
+    }
+
     override fun onCreateInputView(): View {
+        val s = snap ?: prefs.snapshot()
+        if (s.autoReduceKeyboardRender) {
+            rootContainer = null
+            bgLayer = null
+            toolbarRow = null
+            undoBtn = null
+            gridView = null
+            bottomSpacerView = null
+            return View(this).apply {
+                layoutParams = ViewGroup.LayoutParams(0, 0)
+                visibility = View.GONE
+            }
+        }
         val root = FrameLayout(this).apply {
             layoutTransition = null
             isSoundEffectsEnabled = false
@@ -215,30 +264,45 @@ class NormalAutoInputMethodService : InputMethodService() {
         Trace.beginSection("NormalAutoIME.onStartInputView")
         try {
             super.onStartInputView(info, restarting)
+            val s = snap ?: prefs.snapshot()
+            if (s.autoReduceKeyboardRender) {
+                isInputViewVisible = false
+                if (!committedInCurrentInput) {
+                    triggerAutoCommit(isRestarting = restarting)
+                }
+                return
+            }
             isInputViewVisible = true
             disableWindowAnimations()
             undoTracker.clear()
+            lastUndoEnabled = null
             currentImeOptions = info?.imeOptions ?: 0
             activeFieldOverride = InputFieldClassifier.classify(info?.inputType ?: 0)
 
-            val dbMod = repository.syncStampLastModified()
-            if (dbMod != lastDbSyncModified) {
-                lastDbSyncModified = dbMod
-                repository.refreshTextPoolAsync()
-            }
-            val cfgMod = prefs.configLastModified()
-            if (cfgMod != lastConfigModified || snap == null) {
-                lastConfigModified = cfgMod
-                reloadPrefsAndApply()
-            } else {
-                updateUndoColor()
+            if (!committedInCurrentInput) {
+                triggerAutoCommit(isRestarting = restarting)
             }
 
-            bgLayer?.onKeyboardShown()
-            if (lastNavBarBottomPx == 0) {
-                rootContainer?.requestApplyInsets()
+            mainHandler.post {
+                if (repositoryInitialized) {
+                    val dbMod = repository.syncStampLastModified()
+                    if (dbMod != lastDbSyncModified) {
+                        lastDbSyncModified = dbMod
+                        repository.refreshTextPoolAsync()
+                    }
+                }
+                val cfgMod = prefs.configLastModified()
+                if (cfgMod != lastConfigModified || snap == null) {
+                    lastConfigModified = cfgMod
+                    reloadPrefsAndApply()
+                } else {
+                    updateUndoColor()
+                }
+                bgLayer?.onKeyboardShown()
+                if (lastNavBarBottomPx == 0) {
+                    rootContainer?.requestApplyInsets()
+                }
             }
-            triggerAutoCommit(isRestarting = restarting)
         } finally {
             Trace.endSection()
         }
@@ -259,13 +323,32 @@ class NormalAutoInputMethodService : InputMethodService() {
     private fun triggerAutoCommit(isRestarting: Boolean) {
         if (isRestarting || activeFieldOverride == FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE) return
         val s = snap ?: prefs.snapshot()
-        val pool = repository.getPoolSnapshot()
 
         val needsPool = s.autoInputMode == AutoInputMode.SELECTED_RANDOM ||
             s.autoInputMode == AutoInputMode.ALL_RANDOM ||
             (s.autoInputMode == AutoInputMode.FIXED && s.autoFixedText.isEmpty())
 
-        if (needsPool && pool.allItems.isEmpty()) {
+        if (!needsPool) {
+            val text = AutoInputResolver.resolve(
+                isRestarting = false,
+                fieldOverride = activeFieldOverride,
+                mode = s.autoInputMode,
+                autoFixedText = s.autoFixedText,
+                poolFixedText = null,
+                poolSelectedRandom = emptyList(),
+                poolAllRandom = emptyList(),
+                customRandomLines = s.autoCustomRandomLines,
+                avoidConsecutive = s.avoidConsecutiveDuplicate,
+                lastChosen = lastAutoChosen
+            ) ?: return
+            committedInCurrentInput = true
+            lastAutoChosen = text
+            commitAndTrack(text)
+            return
+        }
+
+        val pool = repository.getPoolSnapshot()
+        if (pool.allItems.isEmpty()) {
             // Cold-start pool load may still be in flight; refresh and commit once loaded.
             serviceScope.launch {
                 repository.refreshTextPoolCache()
@@ -284,7 +367,8 @@ class NormalAutoInputMethodService : InputMethodService() {
                 )
                 if (!resolved.isNullOrEmpty()) {
                     mainHandler.post {
-                        if (isInputViewVisible) {
+                        if (isInputViewVisible || (snap?.autoReduceKeyboardRender == true)) {
+                            committedInCurrentInput = true
                             lastAutoChosen = resolved
                             commitAndTrack(resolved)
                         }
@@ -306,6 +390,7 @@ class NormalAutoInputMethodService : InputMethodService() {
             avoidConsecutive = s.avoidConsecutiveDuplicate,
             lastChosen = lastAutoChosen
         ) ?: return
+        committedInCurrentInput = true
         lastAutoChosen = text
         commitAndTrack(text)
     }
@@ -329,7 +414,9 @@ class NormalAutoInputMethodService : InputMethodService() {
     private fun commitAndTrack(text: String) {
         currentInputConnection?.commitText(text, 1)
         undoTracker.recordCommit(text)
-        updateUndoColor()
+        if (!(snap?.autoReduceKeyboardRender ?: false)) {
+            updateUndoColor()
+        }
     }
 
     private fun performUndo() {
@@ -340,21 +427,33 @@ class NormalAutoInputMethodService : InputMethodService() {
 
     private fun updateUndoColor() {
         val s = snap ?: return
-        val darkBg = s.backgroundType != BackgroundType.LIGHT
+        if (s.autoReduceKeyboardRender) return
         val enabled = undoTracker.canUndo()
+        if (lastUndoEnabled == enabled) return
+        lastUndoEnabled = enabled
+        val darkBg = s.backgroundType != BackgroundType.LIGHT
         val activeColor = if (darkBg) Color.WHITE else Color.rgb(20, 20, 24)
         val mutedColor = if (darkBg) Color.rgb(110, 110, 120) else Color.rgb(140, 140, 150)
         undoBtn?.setTextColor(if (enabled) activeColor else mutedColor)
     }
 
     private fun reloadPrefsAndApply() {
+        val prevReduced = snap?.autoReduceKeyboardRender
         lastConfigModified = prefs.configLastModified()
-        snap = prefs.snapshot()
-        applyUi()
+        val updated = prefs.snapshot()
+        snap = updated
+        if (prevReduced != null && prevReduced != updated.autoReduceKeyboardRender) {
+            updateInputViewShown()
+            setInputView(onCreateInputView())
+        } else {
+            applyUi()
+        }
     }
 
     private fun applyUi() {
         val s = snap ?: prefs.snapshot()
+        if (s.autoReduceKeyboardRender) return
+        lastUndoEnabled = null
         val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val heightDp = if (isLandscape) s.heightLandscapeDp else s.heightPortraitDp
         val darkBg = s.backgroundType != BackgroundType.LIGHT

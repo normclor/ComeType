@@ -510,6 +510,26 @@ private fun BasicAndSpecialCharsTab(
                 Text("顔文字プリセットから行追加")
             }
         }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text("キーボード描写を減らす（最速モード）", fontWeight = FontWeight.Bold)
+                Text(
+                    "ONにすると C₀meType Auto のキーや背景を表示・再描画せず、入力欄を開いた瞬間に最速で自動入力します",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Switch(
+                checked = snap.autoReduceKeyboardRender,
+                onCheckedChange = {
+                    prefs.setAutoReduceKeyboardRender(it)
+                    onPrefsChanged()
+                }
+            )
+        }
 
         HorizontalDivider()
         Text("入力テスト欄 (${testText.length} 文字)", style = MaterialTheme.typography.titleMedium)

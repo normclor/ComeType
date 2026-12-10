@@ -20,6 +20,7 @@ import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
 
 /**
@@ -266,6 +267,16 @@ class LightSettingsActivity : Activity() {
             })
         }
         root.addView(autoRandomEdit)
+
+        val autoReduceSwitch = Switch(this).apply {
+            text = "キーボード描写を減らす（最速モード：キー非表示・UI再描画なしで最速入力）"
+            isChecked = prefs.getAutoReduceKeyboardRender()
+            setPadding(0, dp(8), 0, dp(8))
+            setOnCheckedChangeListener { _, isChecked ->
+                prefs.setAutoReduceKeyboardRender(isChecked)
+            }
+        }
+        root.addView(autoReduceSwitch)
 
         // Monochrome Theme
         root.addView(makeSectionHeader("外観（白黒モノトーンのみ）"))
