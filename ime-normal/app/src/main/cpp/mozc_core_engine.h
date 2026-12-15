@@ -1,7 +1,10 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace antigravity::mozc {
@@ -13,15 +16,39 @@ struct DictEntry {
     int baseCost = 100;
 };
 
+struct LexEntry {
+    uint16_t lid = 1851;
+    uint16_t rid = 1851;
+    int16_t cost = 3000;
+    std::string surface;
+};
+
+struct ReadingGroup {
+    std::string reading;
+    uint32_t offset = 0;
+    uint16_t count = 0;
+};
+
 struct EnDictEntry {
     std::string word;
     int rank = 1000;
 };
 
+struct MozcCandidate {
+    std::string text;
+    int consumedChars = 0; // 0 or totalChars means full composing consumed
+};
+
 struct MozcState {
     std::string composingDisplay;   // e.g. "きょう" or "hello"
     std::string readingKey;         // normalized key for dictionary lookup
-    std::vector<std::string> candidates;
+    std::vector<MozcCandidate> candidates;
+};
+
+struct MozcCommitResult {
+    std::string committedText;
+    MozcState nextState;
+    bool isZeroQuery = false;
 };
 
 class MozcCoreEngine {
@@ -37,7 +64,7 @@ public:
 
     void clearHistory();
 
-    static constexpr size_t MAX_SYSTEM_JP_ENTRIES = 500000;
+    static constexpr size_t MAX_SYSTEM_JP_ENTRIES = 600000;
 
     void reloadUserDictionary(const std::vector<DictEntry>& entries);
     void loadSystemDictionaries(const std::string& jpTsv, const std::string& enTsv);
@@ -46,16 +73,27 @@ public:
         const std::string& enTsv,
         const std::vector<std::string>& extraJpFilePaths
     );
+    bool loadBinaryAssets(
+        const uint8_t* lexZ, size_t lexZSize,
+        const uint8_t* connZ, size_t connZSize,
+        const uint8_t* auxZ, size_t auxZSize,
+        const std::string& enTsv,
+        const std::vector<std::string>& extraJpFilePaths
+    );
 
     MozcState inputChar(char ch);
+    MozcState inputText(const std::string& utf8);
     MozcState backspace();
     std::string commitCandidate(int index);
+    MozcCommitResult commitCandidateAndContinue(int index);
     std::string commitRawComposing();
     void reset();
 
     MozcState currentState() const;
+    MozcState getZeroQueryState(const std::string& prevCommitted) const;
 
     static std::string hiraganaToKatakana(const std::string& utf8);
+    static std::string hiraganaToHalfKatakana(const std::string& utf8);
     static void popLastUtf8Char(std::string& s);
 
 private:
@@ -66,22 +104,87 @@ private:
     std::string committedHiragana_;
     std::string pendingRomaji_;
     std::string rawEnglish_;
+    std::string lastCommittedWord_;
 
-    std::vector<DictEntry> systemJpDict_;
+    // Sorted lexicon (ReadingGroup + contiguous LexEntry array)
+    std::vector<ReadingGroup> groups_;
+    std::vector<LexEntry> lexEntries_;
+
+    // Connection matrix (MCON)
+    uint16_t connN_ = 0;
+    uint16_t connR_ = 0;
+    uint16_t connC_ = 0;
+    std::vector<uint16_t> rowMap_;
+    std::vector<uint16_t> colMap_;
+    std::vector<int16_t> bosRow_;
+    std::vector<int16_t> eosCol_;
+    std::vector<uint8_t> connTable_;
+
+    // Aux metadata (MAUX)
+    uint16_t nounLid_ = 1851;
+    uint16_t properNounLid_ = 1920;
+    uint16_t symbolLid_ = 1851;
+    std::unordered_set<uint16_t> sahenIds_;
+    struct SuffixRule {
+        std::string reading;
+        uint16_t lid;
+        uint16_t rid;
+        int16_t cost;
+        std::string surface;
+    };
+    std::vector<SuffixRule> suffixes_;
+    struct ReadingCorrection {
+        std::string errReading;
+        std::string corReading;
+        std::string word;
+    };
+    std::vector<ReadingCorrection> readingCorrections_;
+    std::unordered_map<std::string, std::string> singleKanji_;
+    std::unordered_map<std::string, std::vector<std::string>> zeroQueryMap_;
+    std::unordered_map<std::string, int> collocations_; // "prev\tnext" -> bonus
+
     std::vector<EnDictEntry> systemEnDict_;
     std::vector<DictEntry> userDict_;
-    std::unordered_map<std::string, int> historyBoost_; // key: reading + "\t" + word -> frequency
+    std::unordered_map<std::string, int> historyBoost_;       // "reading\tword" -> score
+    std::unordered_map<std::string, int> bigramBoost_;        // "prevWord\tnextWord" -> score
 
-    void initSystemDictionaries();
-    void sortSystemDictionaries();
+    void initDefaultLexicon();
+    void loadEnTsv(const std::string& enTsv);
+    void loadExtraTsvFiles(
+        std::unordered_map<std::string, std::vector<LexEntry>>& tempMap,
+        const std::vector<std::string>& extraJpFilePaths
+    );
+    void finalizeLexiconFromMap(std::unordered_map<std::string, std::vector<LexEntry>>& tempMap);
+
+    int getConnCost(uint16_t rid, uint16_t lid) const;
+    int findReadingGroup(const std::string& reading) const;
+    int findFirstPrefixGroup(const std::string& prefix) const;
+
     void loadHistory();
     void saveHistory() const;
-    void recordSelection(const std::string& reading, const std::string& word);
+    void recordSelection(const std::string& reading, const std::string& word, const std::string& prevWord);
 
-    void processRomajiChar(char lowerCh);
-    std::vector<std::string> buildClauseConversions(const std::string& key, size_t maxResults = 8) const;
-    std::vector<std::string> buildMultiWordPredictions(const std::string& key, size_t maxResults = 10) const;
-    std::vector<std::string> buildCandidates(const std::string& display, const std::string& key) const;
+    void processRomajiChar(char ch);
+    void flushPendingRomajiAsRaw();
+
+    struct ClauseNode {
+        int minCost = 0;
+        uint16_t lid = 0;
+        uint16_t rid = 0;
+        int32_t wcost = 0;
+        std::string surface;
+        uint16_t startChar = 0;
+    };
+    struct ViterbiResult {
+        std::vector<std::string> nBest;
+        std::string firstClauseSurface;
+        int firstClauseChars = 0;
+        std::vector<std::vector<ClauseNode>> forwardNodes;
+    };
+
+    ViterbiResult runViterbiNBest(const std::string& key, size_t maxResults = 8) const;
+    MozcState buildState() const;
+    std::vector<MozcCandidate> buildCandidates(const std::string& display, const std::string& key) const;
 };
 
 } // namespace antigravity::mozc

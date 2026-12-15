@@ -1,12 +1,25 @@
 package com.antigravity.ime.normal.mozc
 
 import com.antigravity.ime.normal.data.CustomDictEntryEntity
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
+import java.util.PriorityQueue
+import java.util.zip.Inflater
 
 data class MozcCompositionState(
     val composingDisplay: String,
     val candidates: List<String>
+)
+
+data class MozcCommitResult(
+    val committedText: String,
+    val nextState: MozcCompositionState,
+    val isZeroQuery: Boolean
 )
 
 interface MozcBackend {
@@ -17,9 +30,20 @@ interface MozcBackend {
     fun reloadUserDictionary(entries: List<CustomDictEntryEntity>)
     fun loadSystemDictionaries(jpTsv: String, enTsv: String)
     fun loadSystemDictionariesWithFiles(baseJpTsv: String, enTsv: String, extraFilePaths: List<String>)
+    fun loadBinaryAssets(
+        lexZ: ByteArray,
+        connZ: ByteArray,
+        auxZ: ByteArray,
+        enTsv: String,
+        extraFilePaths: List<String>
+    ): Boolean
+
     fun inputChar(ch: Char): MozcCompositionState
+    fun inputText(text: String): MozcCompositionState
     fun backspace(): MozcCompositionState
     fun commitCandidate(index: Int): String
+    fun commitCandidateAndContinue(index: Int): MozcCommitResult
+    fun getZeroQueryState(prevCommitted: String): MozcCompositionState
     fun commitRawComposing(): String
     fun reset()
 }
@@ -63,6 +87,15 @@ class NativeMozcBackend : MozcBackend {
             val cands = if (arr.size > 1) arr.slice(1 until arr.size) else emptyList()
             return MozcCompositionState(composing, cands)
         }
+
+        private fun parseCommitResult(arr: Array<String>): MozcCommitResult {
+            if (arr.isEmpty()) return MozcCommitResult("", MozcCompositionState("", emptyList()), false)
+            val committed = arr[0]
+            val isZeroQuery = arr.getOrNull(1) == "1"
+            val nextComposing = arr.getOrNull(2) ?: ""
+            val nextCands = if (arr.size > 3) arr.slice(3 until arr.size) else emptyList()
+            return MozcCommitResult(committed, MozcCompositionState(nextComposing, nextCands), isZeroQuery)
+        }
     }
 
     private external fun nativeInit(historyPath: String)
@@ -80,27 +113,27 @@ class NativeMozcBackend : MozcBackend {
         enTsv: String,
         extraPaths: Array<String>
     )
+    private external fun nativeLoadBinaryAssets(
+        lexZ: ByteArray,
+        connZ: ByteArray,
+        auxZ: ByteArray,
+        enTsv: String,
+        extraPaths: Array<String>
+    ): Boolean
+
     private external fun nativeInputChar(ch: Char): Array<String>
+    private external fun nativeInputText(text: String): Array<String>
     private external fun nativeBackspace(): Array<String>
     private external fun nativeCommitCandidate(index: Int): String
+    private external fun nativeCommitCandidateAndContinue(index: Int): Array<String>
+    private external fun nativeGetZeroQueryState(prevCommitted: String): Array<String>
     private external fun nativeCommitRawComposing(): String
     private external fun nativeReset()
 
-    override fun init(historyFile: File) {
-        nativeInit(historyFile.absolutePath)
-    }
-
-    override fun setJapaneseMode(isJapanese: Boolean) {
-        nativeSetJapaneseMode(isJapanese)
-    }
-
-    override fun setLearningEnabled(enabled: Boolean) {
-        nativeSetLearningEnabled(enabled)
-    }
-
-    override fun clearHistory() {
-        nativeClearHistory()
-    }
+    override fun init(historyFile: File) = nativeInit(historyFile.absolutePath)
+    override fun setJapaneseMode(isJapanese: Boolean) = nativeSetJapaneseMode(isJapanese)
+    override fun setLearningEnabled(enabled: Boolean) = nativeSetLearningEnabled(enabled)
+    override fun clearHistory() = nativeClearHistory()
 
     override fun reloadUserDictionary(entries: List<CustomDictEntryEntity>) {
         val r = Array(entries.size) { entries[it].reading }
@@ -109,33 +142,39 @@ class NativeMozcBackend : MozcBackend {
         nativeReloadUserDictionary(r, w, p)
     }
 
-    override fun loadSystemDictionaries(jpTsv: String, enTsv: String) {
+    override fun loadSystemDictionaries(jpTsv: String, enTsv: String) =
         nativeLoadSystemDictionaries(jpTsv, enTsv)
-    }
 
     override fun loadSystemDictionariesWithFiles(
         baseJpTsv: String,
         enTsv: String,
         extraFilePaths: List<String>
-    ) {
-        nativeLoadSystemDictionariesWithFiles(baseJpTsv, enTsv, extraFilePaths.toTypedArray())
-    }
+    ) = nativeLoadSystemDictionariesWithFiles(baseJpTsv, enTsv, extraFilePaths.toTypedArray())
+
+    override fun loadBinaryAssets(
+        lexZ: ByteArray,
+        connZ: ByteArray,
+        auxZ: ByteArray,
+        enTsv: String,
+        extraFilePaths: List<String>
+    ): Boolean = nativeLoadBinaryAssets(lexZ, connZ, auxZ, enTsv, extraFilePaths.toTypedArray())
 
     override fun inputChar(ch: Char): MozcCompositionState = parseArray(nativeInputChar(ch))
-
+    override fun inputText(text: String): MozcCompositionState = parseArray(nativeInputText(text))
     override fun backspace(): MozcCompositionState = parseArray(nativeBackspace())
-
     override fun commitCandidate(index: Int): String = nativeCommitCandidate(index)
+    override fun commitCandidateAndContinue(index: Int): MozcCommitResult =
+        parseCommitResult(nativeCommitCandidateAndContinue(index))
+
+    override fun getZeroQueryState(prevCommitted: String): MozcCompositionState =
+        parseArray(nativeGetZeroQueryState(prevCommitted))
 
     override fun commitRawComposing(): String = nativeCommitRawComposing()
-
-    override fun reset() {
-        nativeReset()
-    }
+    override fun reset() = nativeReset()
 }
 
 /**
- * Pure-Kotlin JVM mirror of mozc_core_engine.cpp for local JVM unit testing
+ * Pure-Kotlin JVM mirror of mozc_core_engine.cpp for local JVM unit testing & parity benchmarking
  * (where Android ELF libmozc_jni.so cannot be loaded on the host OS).
  */
 class JvmMozcBackend : MozcBackend {
@@ -144,57 +183,243 @@ class JvmMozcBackend : MozcBackend {
     private val committedHiragana = StringBuilder()
     private val pendingRomaji = StringBuilder()
     private val rawEnglish = StringBuilder()
-    private var userDict: List<CustomDictEntryEntity> = emptyList()
-    private val historyBoost = HashMap<String, Int>()
+    private var lastCommittedWord: String = ""
 
-    private val romajiMap = mapOf(
+    private var userDict: List<CustomDictEntryEntity> = emptyList()
+
+    private data class LexEntry(val lid: Int, val rid: Int, val cost: Int, val surface: String)
+    private data class ReadingGroup(val reading: String, val offset: Int, val count: Int)
+    private data class EnSysEntry(val word: String, val rank: Int)
+    private data class SuffixRule(val reading: String, val lid: Int, val rid: Int, val cost: Int, val surface: String)
+    private data class ReadingCorrection(val errReading: String, val corReading: String, val word: String)
+    private data class CandInternal(val text: String, val consumedChars: Int)
+
+    private var groups: List<ReadingGroup> = emptyList()
+    private var lexEntries: List<LexEntry> = emptyList()
+    private var systemEn: List<EnSysEntry> = emptyList()
+
+    private var connN = 0
+    private var connR = 0
+    private var connC = 0
+    private var rowMap = IntArray(0)
+    private var colMap = IntArray(0)
+    private var bosRow = IntArray(0)
+    private var eosCol = IntArray(0)
+    private var connTable = ByteArray(0)
+
+    private var nounLid = 1851
+    private var properNounLid = 1920
+    private var suffixes: List<SuffixRule> = emptyList()
+    private var readingCorrections: List<ReadingCorrection> = emptyList()
+    private var singleKanji = HashMap<String, String>()
+    private var zeroQueryMap = HashMap<String, List<String>>()
+    private var collocations = HashMap<String, Int>()
+
+    private val historyBoost = HashMap<String, Int>()
+    private val bigramBoost = HashMap<String, Int>()
+    private var lastCandidatesInternal: List<CandInternal> = emptyList()
+
+    private val romajiRules = listOf(
+        // 4-char
         "ltsu" to "っ", "xtsu" to "っ",
+        // 3-char
         "kya" to "きゃ", "kyu" to "きゅ", "kyo" to "きょ",
-        "sha" to "しゃ", "shu" to "しゅ", "sho" to "しょ",
-        "sya" to "しゃ", "syu" to "しゅ", "syo" to "しょ",
-        "shi" to "し", "cha" to "ちゃ", "chu" to "ちゅ", "cho" to "ちょ",
-        "tya" to "ちゃ", "tyu" to "ちゅ", "tyo" to "ちょ",
-        "chi" to "ち", "tsu" to "つ", "ja" to "じゃ", "ju" to "じゅ", "jo" to "じょ",
-        "nya" to "にゃ", "nyu" to "にゅ", "nyo" to "にょ",
+        "kwa" to "くぁ", "gwa" to "ぐぁ",
+        "gya" to "ぎゃ", "gyu" to "ぎゅ", "gyo" to "ぎょ",
+        "sha" to "しゃ", "shi" to "し", "shu" to "しゅ", "she" to "しぇ", "sho" to "しょ",
+        "sya" to "しゃ", "syi" to "しぃ", "syu" to "しゅ", "sye" to "しぇ", "syo" to "しょ",
+        "jya" to "じゃ", "jyi" to "じぃ", "jyu" to "じゅ", "jye" to "じぇ", "jyo" to "じょ",
+        "zya" to "じゃ", "zyi" to "じぃ", "zyu" to "じゅ", "zye" to "じぇ", "zyo" to "じょ",
+        "cha" to "ちゃ", "chi" to "ち", "chu" to "ちゅ", "che" to "ちぇ", "cho" to "ちょ",
+        "tya" to "ちゃ", "tyi" to "ちぃ", "tyu" to "ちゅ", "tye" to "ちぇ", "tyo" to "ちょ",
+        "cya" to "ちゃ", "cyi" to "ちぃ", "cyu" to "ちゅ", "cye" to "ちぇ", "cyo" to "ちょ",
+        "tsu" to "つ", "tsa" to "つぁ", "tsi" to "つぃ", "tse" to "つぇ", "tso" to "つぉ",
+        "dya" to "ぢゃ", "dyi" to "ぢぃ", "dyu" to "ぢゅ", "dye" to "ぢぇ", "dyo" to "ぢょ",
+        "dzu" to "づ",
+        "nya" to "にゃ", "nyi" to "にぃ", "nyu" to "にゅ", "nye" to "にぇ", "nyo" to "にょ",
+        "hya" to "ひゃ", "hyi" to "ひぃ", "hyu" to "ひゅ", "hye" to "ひぇ", "hyo" to "ひょ",
+        "fya" to "ふゃ", "fyu" to "ふゅ", "fyo" to "ふょ",
+        "bya" to "びゃ", "byi" to "びぃ", "byu" to "びゅ", "bye" to "びぇ", "byo" to "びょ",
+        "pya" to "ぴゃ", "pyi" to "ぴぃ", "pyu" to "ぴゅ", "pye" to "ぴぇ", "pyo" to "ぴょ",
+        "mya" to "みゃ", "myi" to "みぃ", "myu" to "みゅ", "mye" to "みぇ", "myo" to "みょ",
+        "rya" to "りゃ", "ryi" to "りぃ", "ryu" to "りゅ", "rye" to "りぇ", "ryo" to "りょ",
+        "tha" to "てゃ", "thi" to "てぃ", "thu" to "てゅ", "the" to "てぇ", "tho" to "てょ",
+        "dha" to "でゃ", "dhi" to "でぃ", "dhu" to "でゅ", "dhe" to "でぇ", "dho" to "でょ",
+        "vya" to "ゔゃ", "vyu" to "ゔゅ", "vyo" to "ゔょ",
+        "xya" to "ゃ", "xyu" to "ゅ", "xyo" to "ょ",
+        "lya" to "ゃ", "lyu" to "ゅ", "lyo" to "ょ",
+        "xwa" to "ゎ", "lwa" to "ゎ",
+        "xka" to "ヵ", "lka" to "ヵ", "xke" to "ヶ", "lke" to "ヶ",
         "xtu" to "っ", "ltu" to "っ",
+        // 2-char
         "ka" to "か", "ki" to "き", "ku" to "く", "ke" to "け", "ko" to "こ",
         "ga" to "が", "gi" to "ぎ", "gu" to "ぐ", "ge" to "げ", "go" to "ご",
         "sa" to "さ", "si" to "し", "su" to "す", "se" to "せ", "so" to "そ",
-        "za" to "ざ", "zi" to "じ", "zu" to "ず", "ze" to "ぜ", "zo" to "ぞ", "ji" to "じ",
+        "za" to "ざ", "zi" to "じ", "zu" to "ず", "ze" to "ぜ", "zo" to "ぞ",
+        "ja" to "じゃ", "ji" to "じ", "ju" to "じゅ", "je" to "じぇ", "jo" to "じょ",
         "ta" to "た", "ti" to "ち", "tu" to "つ", "te" to "て", "to" to "と",
         "da" to "だ", "di" to "ぢ", "du" to "づ", "de" to "で", "do" to "ど",
         "na" to "な", "ni" to "に", "nu" to "ぬ", "ne" to "ね", "no" to "の",
-        "nn" to "ん", "n'" to "ん",
-        "ha" to "は", "hi" to "ひ", "hu" to "ふ", "fu" to "ふ", "he" to "へ", "ho" to "ほ",
+        "nn" to "ん", "n'" to "ん", "xn" to "ん",
+        "ha" to "は", "hi" to "ひ", "hu" to "ふ", "he" to "へ", "ho" to "ほ",
+        "fa" to "ふぁ", "fi" to "ふぃ", "fu" to "ふ", "fe" to "ふぇ", "fo" to "ふぉ",
         "ba" to "ば", "bi" to "び", "bu" to "ぶ", "be" to "べ", "bo" to "ぼ",
         "pa" to "ぱ", "pi" to "ぴ", "pu" to "ぷ", "pe" to "ぺ", "po" to "ぽ",
         "ma" to "ま", "mi" to "み", "mu" to "む", "me" to "め", "mo" to "も",
-        "ya" to "や", "yu" to "ゆ", "yo" to "よ",
+        "ya" to "や", "yi" to "い", "yu" to "ゆ", "ye" to "いぇ", "yo" to "よ",
         "ra" to "ら", "ri" to "り", "ru" to "る", "re" to "れ", "ro" to "ろ",
-        "wa" to "わ", "wo" to "を",
+        "wa" to "わ", "wi" to "うぃ", "wu" to "う", "we" to "うぇ", "wo" to "を",
+        "va" to "ゔぁ", "vi" to "ゔぃ", "vu" to "ゔ", "ve" to "ゔぇ", "vo" to "ゔぉ",
+        "qa" to "くぁ", "qi" to "くぃ", "qu" to "く", "qe" to "くぇ", "qo" to "くぉ",
+        "xa" to "ぁ", "xi" to "ぃ", "xu" to "ぅ", "xe" to "ぇ", "xo" to "ぉ",
+        "la" to "ぁ", "li" to "ぃ", "lu" to "ぅ", "le" to "ぇ", "lo" to "ぉ",
+        // 1-char
         "a" to "あ", "i" to "い", "u" to "う", "e" to "え", "o" to "お",
-        "-" to "ー"
+        "-" to "ー", "," to "、", "." to "。", "[" to "「", "]" to "」", "/" to "・", "~" to "〜"
     )
+    private val romajiMap = romajiRules.toMap()
 
-    private data class JpSysEntry(val reading: String, val word: String, val cost: Int)
-    private data class EnSysEntry(val word: String, val rank: Int)
+    init {
+        initDefaultLexicon()
+    }
 
-    private var systemJp: List<JpSysEntry> = listOf(
-        JpSysEntry("きょう", "今日", 10), JpSysEntry("きょう", "京", 30),
-        JpSysEntry("かんじ", "漢字", 10), JpSysEntry("かんじ", "感じ", 20),
-        JpSysEntry("やった", "やった", 10), JpSysEntry("わこつ", "わこつ", 10),
-        JpSysEntry("たてがき", "縦書き", 10), JpSysEntry("おはよう", "おはようございます", 10)
-    ).sortedWith(compareBy<JpSysEntry> { it.reading }.thenBy { it.cost })
-
-    private var systemEn: List<EnSysEntry> = listOf(
-        "hello", "help", "hero", "here", "iriam", "input", "keyboard"
-    ).mapIndexed { idx, w -> EnSysEntry(w, idx + 1) }.sortedBy { it.word }
+    private fun initDefaultLexicon() {
+        if (systemEn.isEmpty()) {
+            val defaultEn = listOf(
+                "about", "after", "again", "also", "always", "and", "another", "cometype",
+                "any", "app", "are", "around", "back", "because", "been", "before", "best",
+                "better", "between", "both", "but", "call", "came", "can", "change", "chat",
+                "check", "code", "come", "could", "custom", "data", "day", "delete", "design",
+                "dictionary", "different", "does", "done", "down", "each", "edit", "email",
+                "emoji", "enable", "end", "english", "enter", "even", "every", "example",
+                "fast", "file", "find", "first", "follow", "for", "format", "from", "full",
+                "game", "get", "give", "good", "great", "grid", "group", "had", "has", "have",
+                "hello", "help", "her", "here", "high", "home", "how", "icon", "image", "ime",
+                "import", "input", "into", "just", "keep", "key", "keyboard", "know",
+                "language", "large", "last", "layout", "learn", "left", "letter", "life", "light",
+                "like", "line", "list", "little", "live", "long", "look", "love", "made", "make",
+                "many", "may", "message", "mode", "more", "most", "much", "music", "must", "name",
+                "need", "never", "new", "next", "nice", "night", "normal", "not", "now", "number",
+                "off", "often", "old", "one", "only", "open", "order", "other", "our", "out",
+                "over", "own", "page", "part", "password", "people", "place", "play", "please",
+                "pool", "preset", "quick", "random", "read", "ready", "really", "right", "room",
+                "run", "same", "save", "say", "search", "see", "select", "send", "service", "set",
+                "setting", "settings", "she", "should", "show", "side", "simple", "since", "small",
+                "some", "something", "sound", "space", "special", "start", "state", "still", "stop",
+                "stream", "string", "such", "support", "switch", "system", "take", "tell", "test",
+                "text", "than", "thank", "thanks", "that", "the", "their", "them", "then", "there",
+                "these", "they", "thing", "think", "this", "those", "three", "through", "time",
+                "today", "together", "too", "tool", "tools", "top", "touch", "try", "turn", "two",
+                "under", "undo", "unicode", "update", "use", "used", "user", "using", "vertical",
+                "very", "video", "view", "want", "was", "way", "well", "were", "what", "when",
+                "where", "which", "while", "who", "why", "will", "with", "word", "work", "world",
+                "would", "write", "year", "yes", "you", "your", "youtube", "zero"
+            )
+            systemEn = defaultEn.mapIndexed { i, w -> EnSysEntry(w, i + 1) }
+        }
+        if (groups.isEmpty()) {
+            val seedMap = HashMap<String, MutableList<LexEntry>>()
+            fun addSeed(r: String, w: String, c: Int) {
+                seedMap.getOrPut(r) { ArrayList() }.add(LexEntry(nounLid, nounLid, c, w))
+            }
+            addSeed("きょう", "今日", 100)
+            addSeed("きょう", "京", 1400)
+            addSeed("かんじ", "漢字", 100)
+            addSeed("てんき", "天気", 100)
+            addSeed("は", "は", 0)
+            addSeed("の", "の", 0)
+            addSeed("ありがとう", "ありがとう", 100)
+            addSeed("おはようございます", "おはようございます", 100)
+            finalizeLexicon(seedMap)
+        }
+    }
 
     override fun init(historyFile: File) {}
     override fun setJapaneseMode(isJapanese: Boolean) { japaneseMode = isJapanese }
     override fun setLearningEnabled(enabled: Boolean) { learningEnabled = enabled }
-    override fun clearHistory() { historyBoost.clear() }
+    override fun clearHistory() {
+        historyBoost.clear()
+        bigramBoost.clear()
+        lastCommittedWord = ""
+    }
     override fun reloadUserDictionary(entries: List<CustomDictEntryEntity>) { userDict = entries }
+
+    private fun inflate(compressed: ByteArray): ByteArray {
+        val inf = Inflater()
+        inf.setInput(compressed)
+        val out = ByteArrayOutputStream(compressed.size * 3)
+        val buf = ByteArray(65536)
+        try {
+            while (!inf.finished()) {
+                val n = inf.inflate(buf)
+                if (n == 0) {
+                    if (inf.needsInput()) break
+                } else {
+                    out.write(buf, 0, n)
+                }
+            }
+        } finally {
+            inf.end()
+        }
+        return out.toByteArray()
+    }
+
+    private fun loadEnTsv(enTsv: String) {
+        if (enTsv.isEmpty()) return
+        val enMap = LinkedHashMap<String, EnSysEntry>()
+        var fallback = 1000
+        for (raw in enTsv.lineSequence()) {
+            val line = raw.trimEnd('\r')
+            if (line.isEmpty() || line.startsWith("#")) continue
+            val parts = line.split('\t')
+            val w = parts[0]
+            val rank = parts.getOrNull(1)?.toIntOrNull() ?: fallback++
+            if (w.isNotEmpty()) enMap.putIfAbsent(w.lowercase(Locale.ROOT), EnSysEntry(w, rank))
+        }
+        systemEn = enMap.values.sortedBy { it.word.lowercase(Locale.ROOT) }
+    }
+
+    private fun loadExtraFiles(tempMap: HashMap<String, MutableList<LexEntry>>, extraFilePaths: List<String>) {
+        for (path in extraFilePaths) {
+            if (path.isBlank()) continue
+            val f = File(path)
+            if (!f.exists() || !f.isFile) continue
+            f.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                for (raw in lines) {
+                    val line = raw.trimEnd('\r')
+                    if (line.isEmpty() || line.startsWith("#")) continue
+                    val parts = line.split('\t')
+                    if (parts.size < 2) continue
+                    val r = parts[0]
+                    val w = parts[1]
+                    val cost = parts.getOrNull(2)?.toIntOrNull() ?: 3500
+                    if (r.isNotEmpty() && w.isNotEmpty()) {
+                        val bucket = tempMap.getOrPut(r) { ArrayList() }
+                        if (bucket.none { it.surface == w }) {
+                            bucket.add(LexEntry(properNounLid, properNounLid, cost.coerceIn(-32768, 32767), w))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun finalizeLexicon(tempMap: HashMap<String, MutableList<LexEntry>>) {
+        val sortedKeys = tempMap.keys.sorted()
+        val gList = ArrayList<ReadingGroup>(sortedKeys.size)
+        val eList = ArrayList<LexEntry>(sortedKeys.size * 2)
+        var offset = 0
+        for (r in sortedKeys) {
+            val bucket = tempMap[r]!!
+            bucket.sortWith(compareBy<LexEntry> { it.cost }.thenBy { it.surface })
+            val cnt = minOf(bucket.size, 32)
+            gList.add(ReadingGroup(r, offset, cnt))
+            for (i in 0 until cnt) eList.add(bucket[i])
+            offset += cnt
+        }
+        groups = gList
+        lexEntries = eList
+    }
 
     override fun loadSystemDictionaries(jpTsv: String, enTsv: String) {
         loadSystemDictionariesWithFiles(jpTsv, enTsv, emptyList())
@@ -205,63 +430,222 @@ class JvmMozcBackend : MozcBackend {
         enTsv: String,
         extraFilePaths: List<String>
     ) {
-        val jpMap = LinkedHashMap<Pair<String, String>, Int>()
-        for (e in systemJp) {
-            jpMap[e.reading to e.word] = e.cost
-        }
-        fun parseJpStream(seq: Sequence<String>) {
-            for (raw in seq) {
+        connN = 0
+        val tempMap = HashMap<String, MutableList<LexEntry>>()
+        if (baseJpTsv.isNotEmpty()) {
+            for (raw in baseJpTsv.lineSequence()) {
                 val line = raw.trimEnd('\r')
                 if (line.isEmpty() || line.startsWith("#")) continue
                 val parts = line.split('\t')
                 if (parts.size < 2) continue
                 val r = parts[0]
                 val w = parts[1]
-                val c = parts.getOrNull(2)?.toIntOrNull() ?: 3000
+                val cost = parts.getOrNull(2)?.toIntOrNull() ?: 3000
                 if (r.isNotEmpty() && w.isNotEmpty()) {
-                    val k = r to w
-                    val prev = jpMap[k]
-                    if (prev == null || c < prev) jpMap[k] = c
+                    tempMap.getOrPut(r) { ArrayList() }.add(LexEntry(nounLid, nounLid, cost, w))
                 }
             }
         }
-        if (baseJpTsv.isNotEmpty()) {
-            parseJpStream(baseJpTsv.lineSequence())
-        }
-        for (path in extraFilePaths) {
-            val f = File(path)
-            if (f.exists()) {
-                f.bufferedReader(Charsets.UTF_8).use { reader ->
-                    parseJpStream(reader.lineSequence())
-                }
-            }
-        }
-        systemJp = jpMap.entries
-            .map { JpSysEntry(it.key.first, it.key.second, it.value) }
-            .sortedWith(compareBy<JpSysEntry> { it.reading }.thenBy { it.cost }.thenBy { it.word })
+        loadExtraFiles(tempMap, extraFilePaths)
+        finalizeLexicon(tempMap)
+        loadEnTsv(enTsv)
+    }
 
-        val enMap = LinkedHashMap<String, EnSysEntry>()
-        for (e in systemEn) {
-            enMap[e.word.lowercase(Locale.ROOT)] = e
+    override fun loadBinaryAssets(
+        lexZ: ByteArray,
+        connZ: ByteArray,
+        auxZ: ByteArray,
+        enTsv: String,
+        extraFilePaths: List<String>
+    ): Boolean {
+        // 1. MCON
+        val connBuf = ByteBuffer.wrap(inflate(connZ)).order(ByteOrder.LITTLE_ENDIAN)
+        val mcon = ByteArray(4).also { connBuf.get(it) }
+        if (String(mcon, Charsets.US_ASCII) != "MCON") return false
+        connN = connBuf.short.toInt() and 0xFFFF
+        connR = connBuf.short.toInt() and 0xFFFF
+        connC = connBuf.short.toInt() and 0xFFFF
+        rowMap = IntArray(connN) { connBuf.short.toInt() and 0xFFFF }
+        colMap = IntArray(connN) { connBuf.short.toInt() and 0xFFFF }
+        bosRow = IntArray(connN) { connBuf.short.toInt() }
+        eosCol = IntArray(connN) { connBuf.short.toInt() }
+        connTable = ByteArray(connR * connC)
+        connBuf.get(connTable)
+
+        // 2. MAUX
+        val auxBuf = ByteBuffer.wrap(inflate(auxZ)).order(ByteOrder.LITTLE_ENDIAN)
+        val maux = ByteArray(4).also { auxBuf.get(it) }
+        if (String(maux, Charsets.US_ASCII) != "MAUX") return false
+        nounLid = auxBuf.short.toInt() and 0xFFFF
+        properNounLid = auxBuf.short.toInt() and 0xFFFF
+        auxBuf.short // symbolLid
+        val sahenCnt = auxBuf.short.toInt() and 0xFFFF
+        repeat(sahenCnt) { auxBuf.short }
+
+        val sufCnt = auxBuf.short.toInt() and 0xFFFF
+        val sufList = ArrayList<SuffixRule>(sufCnt)
+        repeat(sufCnt) {
+            val rLen = auxBuf.get().toInt() and 0xFF
+            val rb = ByteArray(rLen).also { auxBuf.get(it) }
+            val lid = auxBuf.short.toInt() and 0xFFFF
+            val rid = auxBuf.short.toInt() and 0xFFFF
+            val cost = auxBuf.short.toInt()
+            val sLen = auxBuf.get().toInt() and 0xFF
+            val sb = ByteArray(sLen).also { auxBuf.get(it) }
+            sufList.add(SuffixRule(String(rb, Charsets.UTF_8), lid, rid, cost, String(sb, Charsets.UTF_8)))
         }
-        if (enTsv.isNotEmpty()) {
-            var fallback = 1000
-            for (raw in enTsv.lineSequence()) {
-                val line = raw.trimEnd('\r')
-                if (line.isEmpty() || line.startsWith("#")) continue
-                val parts = line.split('\t')
-                val w = parts[0]
-                val rank = parts.getOrNull(1)?.toIntOrNull() ?: fallback++
-                if (w.isNotEmpty()) {
-                    enMap.putIfAbsent(w.lowercase(Locale.ROOT), EnSysEntry(w, rank))
+        suffixes = sufList
+
+        val rcCnt = auxBuf.short.toInt() and 0xFFFF
+        val rcList = ArrayList<ReadingCorrection>(rcCnt)
+        repeat(rcCnt) {
+            val eb = ByteArray(auxBuf.get().toInt() and 0xFF).also { auxBuf.get(it) }
+            val cb = ByteArray(auxBuf.get().toInt() and 0xFF).also { auxBuf.get(it) }
+            val wb = ByteArray(auxBuf.get().toInt() and 0xFF).also { auxBuf.get(it) }
+            rcList.add(ReadingCorrection(String(eb, Charsets.UTF_8), String(cb, Charsets.UTF_8), String(wb, Charsets.UTF_8)))
+        }
+        readingCorrections = rcList
+
+        val skCnt = auxBuf.short.toInt() and 0xFFFF
+        val skMap = HashMap<String, String>(skCnt)
+        repeat(skCnt) {
+            val rb = ByteArray(auxBuf.get().toInt() and 0xFF).also { auxBuf.get(it) }
+            val kb = ByteArray(auxBuf.short.toInt() and 0xFFFF).also { auxBuf.get(it) }
+            skMap[String(rb, Charsets.UTF_8)] = String(kb, Charsets.UTF_8)
+        }
+        singleKanji = skMap
+
+        val zqCnt = auxBuf.short.toInt() and 0xFFFF
+        val zq = HashMap<String, List<String>>(zqCnt)
+        repeat(zqCnt) {
+            val kb = ByteArray(auxBuf.get().toInt() and 0xFF).also { auxBuf.get(it) }
+            val vCnt = auxBuf.get().toInt() and 0xFF
+            val vals = ArrayList<String>(vCnt)
+            repeat(vCnt) {
+                val vb = ByteArray(auxBuf.get().toInt() and 0xFF).also { auxBuf.get(it) }
+                vals.add(String(vb, Charsets.UTF_8))
+            }
+            zq[String(kb, Charsets.UTF_8)] = vals
+        }
+        zeroQueryMap = zq
+
+        val colCnt = auxBuf.short.toInt() and 0xFFFF
+        val colMapParsed = HashMap<String, Int>(colCnt)
+        repeat(colCnt) {
+            val pb = ByteArray(auxBuf.get().toInt() and 0xFF).also { auxBuf.get(it) }
+            val nb = ByteArray(auxBuf.get().toInt() and 0xFF).also { auxBuf.get(it) }
+            val bonus = auxBuf.short.toInt()
+            colMapParsed[String(pb, Charsets.UTF_8) + "\t" + String(nb, Charsets.UTF_8)] = bonus
+        }
+        collocations = colMapParsed
+
+        // 3. MLEX
+        val lexBuf = ByteBuffer.wrap(inflate(lexZ)).order(ByteOrder.LITTLE_ENDIAN)
+        val mlex = ByteArray(4).also { lexBuf.get(it) }
+        if (String(mlex, Charsets.US_ASCII) != "MLEX") return false
+        val numGroups = lexBuf.int
+        val numEntries = lexBuf.int
+
+        if (extraFilePaths.isEmpty()) {
+            val gList = ArrayList<ReadingGroup>(numGroups)
+            val eList = ArrayList<LexEntry>(numEntries)
+            var offset = 0
+            repeat(numGroups) {
+                val rLen = lexBuf.get().toInt() and 0xFF
+                val cnt = lexBuf.get().toInt() and 0xFF
+                val rb = ByteArray(rLen).also { lexBuf.get(it) }
+                gList.add(ReadingGroup(String(rb, Charsets.UTF_8), offset, cnt))
+                repeat(cnt) {
+                    val lid = lexBuf.short.toInt() and 0xFFFF
+                    val rid = lexBuf.short.toInt() and 0xFFFF
+                    val cost = lexBuf.short.toInt()
+                    val sLen = lexBuf.get().toInt() and 0xFF
+                    val sb = ByteArray(sLen).also { lexBuf.get(it) }
+                    eList.add(LexEntry(lid, rid, cost, String(sb, Charsets.UTF_8)))
+                }
+                offset += cnt
+            }
+            groups = gList
+            lexEntries = eList
+        } else {
+            val tempMap = HashMap<String, MutableList<LexEntry>>(numGroups + 16384)
+            repeat(numGroups) {
+                val rLen = lexBuf.get().toInt() and 0xFF
+                val cnt = lexBuf.get().toInt() and 0xFF
+                val rb = ByteArray(rLen).also { lexBuf.get(it) }
+                val rStr = String(rb, Charsets.UTF_8)
+                val bucket = tempMap.getOrPut(rStr) { ArrayList(cnt) }
+                repeat(cnt) {
+                    val lid = lexBuf.short.toInt() and 0xFFFF
+                    val rid = lexBuf.short.toInt() and 0xFFFF
+                    val cost = lexBuf.short.toInt()
+                    val sLen = lexBuf.get().toInt() and 0xFF
+                    val sb = ByteArray(sLen).also { lexBuf.get(it) }
+                    bucket.add(LexEntry(lid, rid, cost, String(sb, Charsets.UTF_8)))
                 }
             }
+            loadExtraFiles(tempMap, extraFilePaths)
+            finalizeLexicon(tempMap)
         }
-        systemEn = enMap.values.sortedBy { it.word.lowercase(Locale.ROOT) }
+
+        loadEnTsv(enTsv)
+        return true
+    }
+
+    private fun getConnCost(rid: Int, lid: Int): Int {
+        if (connN == 0 || rid >= connN || lid >= connN) {
+            return if (rid == 0 || lid == 0) 1500 else 3000
+        }
+        if (rid == 0) return bosRow[lid]
+        if (lid == 0) return eosCol[rid]
+        val q = connTable[rowMap[rid] * connC + colMap[lid]].toInt() and 0xFF
+        return if (q < 240) q * 32 else 7680 + (q - 240) * 512
+    }
+
+    private fun findReadingGroup(reading: String): Int {
+        var lo = 0
+        var hi = groups.size - 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val cmp = groups[mid].reading.compareTo(reading)
+            if (cmp < 0) lo = mid + 1
+            else if (cmp > 0) hi = mid - 1
+            else return mid
+        }
+        return -1
+    }
+
+    private fun findFirstPrefixGroup(prefix: String): Int {
+        var lo = 0
+        var hi = groups.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (groups[mid].reading < prefix) lo = mid + 1 else hi = mid
+        }
+        return if (lo < groups.size && groups[lo].reading.startsWith(prefix)) lo else -1
     }
 
     override fun inputChar(ch: Char): MozcCompositionState {
         if (japaneseMode) processRomaji(ch) else rawEnglish.append(ch)
+        return state()
+    }
+
+    override fun inputText(text: String): MozcCompositionState {
+        for (ch in text) {
+            if (ch.code < 0x80) {
+                if (japaneseMode) processRomaji(ch) else rawEnglish.append(ch)
+            } else {
+                if (japaneseMode) {
+                    if (pendingRomaji.isNotEmpty()) {
+                        committedHiragana.append(if (pendingRomaji.toString() == "n") "ん" else pendingRomaji.toString())
+                        pendingRomaji.clear()
+                    }
+                    committedHiragana.append(ch)
+                } else {
+                    rawEnglish.append(ch)
+                }
+            }
+        }
         return state()
     }
 
@@ -275,20 +659,84 @@ class JvmMozcBackend : MozcBackend {
         return state()
     }
 
-    override fun commitCandidate(index: Int): String {
+    override fun commitCandidate(index: Int): String = commitCandidateAndContinue(index).committedText
+
+    override fun commitCandidateAndContinue(index: Int): MozcCommitResult {
         val st = state()
-        val chosen = st.candidates.getOrElse(index) { st.composingDisplay }
-        val key = if (japaneseMode) committedHiragana.toString() + (if (pendingRomaji.toString() == "n") "ん" else pendingRomaji.toString())
-        else rawEnglish.toString().lowercase(Locale.ROOT)
+        if (st.composingDisplay.isEmpty()) {
+            return MozcCommitResult("", MozcCompositionState("", emptyList()), false)
+        }
+        val key = if (japaneseMode) {
+            committedHiragana.toString() + (if (pendingRomaji.toString() == "n") "ん" else pendingRomaji.toString())
+        } else {
+            rawEnglish.toString().lowercase(Locale.ROOT)
+        }
+        val cand = lastCandidatesInternal.getOrNull(index)
+        val chosen = cand?.text ?: st.composingDisplay
+        val consumed = cand?.consumedChars ?: 0
+
+        if (consumed in 1 until key.length && japaneseMode) {
+            val consumedReading = key.substring(0, consumed)
+            val remReading = key.substring(consumed)
+            if (learningEnabled && consumedReading.isNotEmpty() && chosen.isNotEmpty()) {
+                historyBoost["$consumedReading\t$chosen"] = (historyBoost["$consumedReading\t$chosen"] ?: 0) + 1
+                if (lastCommittedWord.isNotEmpty()) {
+                    bigramBoost["$lastCommittedWord\t$chosen"] = (bigramBoost["$lastCommittedWord\t$chosen"] ?: 0) + 1
+                }
+                lastCommittedWord = chosen
+            }
+            committedHiragana.clear()
+            committedHiragana.append(remReading)
+            pendingRomaji.clear()
+            return MozcCommitResult(chosen, state(), false)
+        }
+
         if (learningEnabled && key.isNotEmpty() && chosen.isNotEmpty()) {
             historyBoost["$key\t$chosen"] = (historyBoost["$key\t$chosen"] ?: 0) + 1
+            if (lastCommittedWord.isNotEmpty()) {
+                bigramBoost["$lastCommittedWord\t$chosen"] = (bigramBoost["$lastCommittedWord\t$chosen"] ?: 0) + 1
+            }
+            lastCommittedWord = chosen
         }
         reset()
-        return chosen
+        val zq = getZeroQueryState(chosen)
+        return MozcCommitResult(chosen, zq, zq.candidates.isNotEmpty())
+    }
+
+    override fun getZeroQueryState(prevCommitted: String): MozcCompositionState {
+        if (prevCommitted.isEmpty() || !japaneseMode) return MozcCompositionState("", emptyList())
+        val out = ArrayList<String>()
+        val seen = HashSet<String>()
+        if (learningEnabled) {
+            val prefix = "$prevCommitted\t"
+            bigramBoost.entries
+                .filter { it.key.startsWith(prefix) }
+                .sortedByDescending { it.value }
+                .take(10)
+                .forEach {
+                    val w = it.key.substring(prefix.length)
+                    if (seen.add(w)) out.add(w)
+                }
+        }
+        fun addFromKey(k: String) {
+            val vals = zeroQueryMap[k] ?: return
+            for (v in vals) {
+                if (seen.add(v)) {
+                    out.add(v)
+                    if (out.size >= 12) return
+                }
+            }
+        }
+        addFromKey(prevCommitted)
+        if (out.size < 6 && prevCommitted.isNotEmpty()) {
+            addFromKey(prevCommitted.substring(prevCommitted.length - 1))
+        }
+        return MozcCompositionState("", out)
     }
 
     override fun commitRawComposing(): String {
         val out = state().composingDisplay
+        if (out.isNotEmpty()) lastCommittedWord = out
         reset()
         return out
     }
@@ -297,6 +745,7 @@ class JvmMozcBackend : MozcBackend {
         committedHiragana.clear()
         pendingRomaji.clear()
         rawEnglish.clear()
+        lastCandidatesInternal = emptyList()
     }
 
     private fun isVowel(c: Char) = c in charArrayOf('a', 'i', 'u', 'e', 'o')
@@ -304,7 +753,8 @@ class JvmMozcBackend : MozcBackend {
 
     private fun processRomaji(ch: Char) {
         val lower = ch.lowercaseChar()
-        if ((lower !in 'a'..'z') && lower != '-' && lower != '\'') {
+        val isPunct = lower in charArrayOf(',', '.', '[', ']', '/', '~', '-')
+        if ((lower !in 'a'..'z') && !isPunct && lower != '\'') {
             if (pendingRomaji.isNotEmpty()) {
                 committedHiragana.append(if (pendingRomaji.toString() == "n") "ん" else pendingRomaji.toString())
                 pendingRomaji.clear()
@@ -312,7 +762,7 @@ class JvmMozcBackend : MozcBackend {
             committedHiragana.append(ch)
             return
         }
-        if (pendingRomaji.toString() == "n" && lower != 'n' && lower != 'y' && !isVowel(lower) && lower != '\'') {
+        if (pendingRomaji.toString() == "n" && lower != 'n' && lower != 'y' && !isVowel(lower) && lower != '\'' && lower != 'x') {
             committedHiragana.append("ん")
             pendingRomaji.clear()
         }
@@ -333,26 +783,229 @@ class JvmMozcBackend : MozcBackend {
             pendingRomaji.deleteCharAt(pendingRomaji.length - 1)
             committedHiragana.append(pendingRomaji)
             pendingRomaji.clear()
-            pendingRomaji.append(last)
-            romajiMap[pendingRomaji.toString()]?.let {
-                committedHiragana.append(it)
-                pendingRomaji.clear()
+            if (last != '\'') {
+                pendingRomaji.append(last)
+                romajiMap[pendingRomaji.toString()]?.let {
+                    committedHiragana.append(it)
+                    pendingRomaji.clear()
+                }
+            }
+        }
+    }
+
+    private data class ClauseNode(
+        val minCost: Int,
+        val lid: Int,
+        val rid: Int,
+        val wcost: Int,
+        val surface: String,
+        val startChar: Int
+    )
+
+    private data class ViterbiResult(
+        val nBest: List<String>,
+        val firstClauseSurface: String,
+        val firstClauseChars: Int,
+        val forwardNodes: Array<MutableList<ClauseNode>>
+    )
+
+    private fun runViterbiNBest(key: String, maxResults: Int = 8): ViterbiResult {
+        val n = key.length
+        val forward = Array<MutableList<ClauseNode>>(n + 1) { ArrayList() }
+        if (n == 0) return ViterbiResult(emptyList(), "", 0, forward)
+        forward[0].add(ClauseNode(0, 0, 0, 0, "", 0))
+
+        for (i in 0 until n) {
+            if (forward[i].isEmpty()) continue
+            val bestByRid = HashMap<Int, Pair<Int, String>>()
+            for (nd in forward[i]) {
+                val prev = bestByRid[nd.rid]
+                if (prev == null || nd.minCost < prev.first) {
+                    bestByRid[nd.rid] = nd.minCost to nd.surface
+                }
+            }
+            val maxSpan = minOf(16, n - i)
+            var found1 = false
+
+            fun pushEdge(nextPos: Int, lid: Int, rid: Int, wcost: Int, surf: String) {
+                var bestC = 1_000_000_000
+                for ((prid, pair) in bestByRid) {
+                    val cc = getConnCost(prid, lid)
+                    val colBonus = if (collocations.isNotEmpty() && pair.second.isNotEmpty()) {
+                        collocations["${pair.second}\t$surf"] ?: 0
+                    } else 0
+                    val tc = pair.first + cc + wcost - colBonus
+                    if (tc < bestC) bestC = tc
+                }
+                forward[nextPos].add(ClauseNode(bestC, lid, rid, wcost, surf, i))
+            }
+
+            for (ue in userDict) {
+                if (ue.reading.isNotEmpty() && ue.word.isNotEmpty() && key.startsWith(ue.reading, i)) {
+                    if (ue.reading.length == 1) found1 = true
+                    pushEdge(i + ue.reading.length, nounLid, nounLid, 1500, ue.word)
+                }
+            }
+
+            if (groups.isNotEmpty()) {
+                for (span in 1..maxSpan) {
+                    val probe = key.substring(i, i + span)
+                    val gIdx = findReadingGroup(probe)
+                    if (gIdx < 0) continue
+                    if (span == 1) found1 = true
+                    val grp = groups[gIdx]
+                    for (k in 0 until grp.count) {
+                        val le = lexEntries[grp.offset + k]
+                        var wc = le.cost
+                        if (learningEnabled) {
+                            historyBoost["$probe\t${le.surface}"]?.let { wc -= (it * 450).coerceAtMost(2200) }
+                        }
+                        pushEdge(i + span, le.lid, le.rid, wc, le.surface)
+                    }
+                }
+            }
+
+            if (!found1) {
+                pushEdge(i + 1, nounLid, nounLid, 10000, key.substring(i, i + 1))
+            }
+
+            if (connN == 0) {
+                val one = key.substring(i, i + 1)
+                if (one in setOf("は", "が", "を", "に", "の", "で", "と", "も", "へ", "や", "か", "ね", "よ", "な", "て", "た", "だ")) {
+                    pushEdge(i + 1, nounLid, nounLid, 200, one)
+                }
+            }
+
+            if (forward[i + 1].size > 48) {
+                val bestPerRid = HashMap<Int, ClauseNode>()
+                for (nd in forward[i + 1]) {
+                    val prev = bestPerRid[nd.rid]
+                    if (prev == null || nd.minCost < prev.minCost) bestPerRid[nd.rid] = nd
+                }
+                val pruned = bestPerRid.values.sortedBy { it.minCost }.take(48)
+                forward[i + 1] = pruned.toMutableList()
+            }
+        }
+
+        data class AStarItem(
+            val f: Int,
+            val g: Int,
+            val pos: Int,
+            val nextLid: Int,
+            val segsRev: List<Pair<String, Int>>
+        ) : Comparable<AStarItem> {
+            override fun compareTo(other: AStarItem): Int = f.compareTo(other.f)
+        }
+
+        val pq = PriorityQueue<AStarItem>()
+        for (nd in forward[n]) {
+            val ccEos = getConnCost(nd.rid, 0)
+            pq.add(AStarItem(nd.minCost + ccEos, nd.wcost + ccEos, nd.startChar, nd.lid, listOf(nd.surface to nd.startChar)))
+        }
+
+        val nBest = ArrayList<String>()
+        val seenOut = HashSet<String>()
+        var firstSurface = ""
+        var firstChars = 0
+        var pops = 0
+        while (pq.isNotEmpty() && nBest.size < maxResults && pops < 1500) {
+            val top = pq.poll()!!
+            pops++
+            if (top.pos == 0) {
+                val full = buildString {
+                    for (idx in top.segsRev.size - 1 downTo 0) append(top.segsRev[idx].first)
+                }
+                if (full.isNotEmpty() && seenOut.add(full)) {
+                    if (nBest.isEmpty() && top.segsRev.size >= 2) {
+                        val clauseParticles = setOf("は", "が", "を", "に", "の", "で", "と", "も", "へ", "から", "まで")
+                        val firstSeg = top.segsRev.last()
+                        val secondStart = top.segsRev[top.segsRev.size - 2].second
+                        if (top.segsRev.size >= 3 && top.segsRev[top.segsRev.size - 2].first in clauseParticles) {
+                            val thirdStart = top.segsRev[top.segsRev.size - 3].second
+                            if (thirdStart in 1 until n) {
+                                firstSurface = firstSeg.first + top.segsRev[top.segsRev.size - 2].first
+                                firstChars = thirdStart
+                            }
+                        } else if (secondStart in 1 until n) {
+                            firstSurface = firstSeg.first
+                            firstChars = secondStart
+                        }
+                    }
+                    nBest.add(full)
+                }
+                continue
+            }
+            for (nd in forward[top.pos]) {
+                val cc = getConnCost(nd.rid, top.nextLid)
+                pq.add(
+                    AStarItem(
+                        nd.minCost + cc + top.g,
+                        nd.wcost + cc + top.g,
+                        nd.startChar,
+                        nd.lid,
+                        top.segsRev + (nd.surface to nd.startChar)
+                    )
+                )
+            }
+        }
+        return ViterbiResult(nBest, firstSurface, firstChars, forward)
+    }
+
+    private fun hiraganaToHalfKatakana(s: String): String {
+        val map = arrayOf(
+            "ｧ","ｱ","ｨ","ｲ","ｩ","ｳ","ｪ","ｴ","ｫ","ｵ",
+            "ｶ","ｶﾞ","ｷ","ｷﾞ","ｸ","ｸﾞ","ｹ","ｹﾞ","ｺ","ｺﾞ",
+            "ｻ","ｻﾞ","ｼ","ｼﾞ","ｽ","ｽﾞ","ｾ","ｾﾞ","ｿ","ｿﾞ",
+            "ﾀ","ﾀﾞ","ﾁ","ﾁﾞ","ｯ","ﾂ","ﾂﾞ","ﾃ","ﾃﾞ","ﾄ","ﾄﾞ",
+            "ﾅ","ﾆ","ﾇ","ﾈ","ﾉ",
+            "ﾊ","ﾊﾞ","ﾊﾟ","ﾋ","ﾋﾞ","ﾋﾟ","ﾌ","ﾌﾞ","ﾌﾟ","ﾍ","ﾍﾞ","ﾍﾟ","ﾎ","ﾎﾞ","ﾎﾟ",
+            "ﾏ","ﾐ","ﾑ","ﾒ","ﾓ",
+            "ｬ","ﾔ","ｭ","ﾕ","ｮ","ﾖ",
+            "ﾗ","ﾘ","ﾙ","ﾚ","ﾛ",
+            "ﾜ","ﾜ","ｲ","ｴ","ｦ","ﾝ",
+            "ｳﾞ","ｶ","ｹ"
+        )
+        return buildString(s.length) {
+            for (c in s) {
+                when (c) {
+                    in '\u3041'..'\u3096' -> append(map[c.code - 0x3041])
+                    'ー' -> append('ｰ')
+                    '、' -> append('､')
+                    '。' -> append('｡')
+                    else -> append(c)
+                }
             }
         }
     }
 
     private fun state(): MozcCompositionState {
         val display = if (japaneseMode) committedHiragana.toString() + pendingRomaji.toString() else rawEnglish.toString()
-        if (display.isEmpty()) return MozcCompositionState("", emptyList())
-        val key = if (japaneseMode) committedHiragana.toString() + (if (pendingRomaji.toString() == "n") "ん" else pendingRomaji.toString())
-        else display.lowercase(Locale.ROOT)
+        if (display.isEmpty()) {
+            lastCandidatesInternal = emptyList()
+            return MozcCompositionState("", emptyList())
+        }
+        val key = if (japaneseMode) {
+            committedHiragana.toString() + (if (pendingRomaji.toString() == "n") "ん" else pendingRomaji.toString())
+        } else {
+            display.lowercase(Locale.ROOT)
+        }
         val lowerKey = key.lowercase(Locale.ROOT)
 
-        val scored = LinkedHashMap<String, Int>()
-        fun add(word: String, base: Int) {
-            if (word.isEmpty() || scored.containsKey(word)) return
-            val boost = if (learningEnabled) (historyBoost["$key\t$word"] ?: 0) * 500 else 0
-            scored[word] = base + boost
+        data class Scored(val text: String, val score: Int, val consumedChars: Int)
+        val scored = ArrayList<Scored>()
+        val seenFull = HashSet<String>()
+
+        fun add(word: String, base: Int, rKey: String = key, consumed: Int = 0) {
+            if (word.isEmpty()) return
+            if (consumed == 0 && !seenFull.add(word)) return
+            var boost = 0
+            if (learningEnabled) {
+                historyBoost["$rKey\t$word"]?.let { boost += it * 600 }
+                if (lastCommittedWord.isNotEmpty()) {
+                    bigramBoost["$lastCommittedWord\t$word"]?.let { boost += it * 450 }
+                }
+            }
+            scored.add(Scored(word, base + boost, consumed))
         }
 
         var hasExactMatch = false
@@ -360,211 +1013,207 @@ class JvmMozcBackend : MozcBackend {
             val rLow = e.reading.lowercase(Locale.ROOT)
             if (e.reading == key || rLow == lowerKey) {
                 hasExactMatch = true
-                add(e.word, 10000)
+                add(e.word, 11000, key)
             } else if (e.reading.startsWith(key) || rLow.startsWith(lowerKey)) {
-                add(e.word, 8500 - e.reading.length)
+                add(e.word, 9200 - e.reading.length * 10, e.reading)
             }
         }
+
         if (japaneseMode) {
-            val prefixHits = ArrayList<Triple<String, String, Int>>()
-            var scanned = 0
-            for (e in systemJp) {
-                if (!e.reading.startsWith(key)) continue
-                if (e.reading == key) {
-                    hasExactMatch = true
-                    add(e.word, 7800 - (e.cost / 2).coerceAtMost(3500))
-                } else if (scanned < 8000) {
-                    val lenDelta = e.reading.length - key.length
-                    val pScore = 5800 - (e.cost / 2).coerceAtMost(2500) - lenDelta * 15
-                    prefixHits.add(Triple(e.word, e.reading, pScore))
-                    scanned++
+            if (learningEnabled && key.isNotEmpty()) {
+                for ((hk, _) in historyBoost) {
+                    val tab = hk.indexOf('\t')
+                    if (tab < 0) continue
+                    val r = hk.substring(0, tab)
+                    val w = hk.substring(tab + 1)
+                    if (r == key) add(w, 8800, r)
+                    else if (r.startsWith(key)) add(w, 6900 - r.length * 15, r)
                 }
             }
-            prefixHits.sortByDescending { it.third }
-            for (hit in prefixHits.take(24)) {
-                add(hit.first, hit.third)
+
+            for (rc in readingCorrections) {
+                if (rc.errReading == key) add(rc.word, 7600, key)
             }
-            if (pendingRomaji.isNotEmpty() && pendingRomaji.toString() != "n") {
+
+            if (key.isNotEmpty() && groups.isNotEmpty()) {
+                val gIdx = findReadingGroup(key)
+                if (gIdx >= 0) {
+                    hasExactMatch = true
+                    val grp = groups[gIdx]
+                    for (k in 0 until grp.count) {
+                        val le = lexEntries[grp.offset + k]
+                        val pathCost = getConnCost(0, le.lid) + le.cost + getConnCost(le.rid, 0)
+                        add(le.surface, 9500 - (pathCost / 2).coerceAtMost(6200), key)
+                    }
+                }
+            }
+
+            var vit: ViterbiResult? = null
+            if (key.length >= 2) {
+                vit = runViterbiNBest(key, 8)
+                val baseV = if (hasExactMatch) 7600 else 8600
+                vit.nBest.forEachIndexed { i, w -> add(w, baseV - i * 160, key) }
+                if (vit.firstClauseSurface.isNotEmpty() && vit.firstClauseChars in 1 until key.length) {
+                    if (!seenFull.contains(vit.firstClauseSurface)) {
+                        add(vit.firstClauseSurface, 6150, key.substring(0, vit.firstClauseChars), vit.firstClauseChars)
+                    }
+                }
+            }
+
+            if (key.isNotEmpty() && groups.isNotEmpty()) {
+                val startIdx = findFirstPrefixGroup(key)
+                if (startIdx >= 0) {
+                    data class PHit(val surface: String, val reading: String, val score: Int)
+                    val phits = ArrayList<PHit>()
+                    var scannedGroups = 0
+                    for (gi in startIdx until groups.size) {
+                        if (scannedGroups++ >= 12000) break
+                        val grp = groups[gi]
+                        if (!grp.reading.startsWith(key)) break
+                        if (grp.reading != key) {
+                            val lenDelta = grp.reading.length - key.length
+                            val take = minOf(grp.count, 3)
+                            for (k in 0 until take) {
+                                val le = lexEntries[grp.offset + k]
+                                if (key.length == 1 && le.cost > 5500) continue
+                                val pathCost = getConnCost(0, le.lid) + le.cost + getConnCost(le.rid, 0)
+                                val sc = 7300 - (pathCost / 3).coerceAtMost(4200) - lenDelta * 25
+                                phits.add(PHit(le.surface, grp.reading, sc))
+                            }
+                        }
+                    }
+                    phits.sortByDescending { it.score }
+                    for (h in phits.take(20)) add(h.surface, h.score, h.reading)
+                }
+            }
+
+            if (key.length >= 3 && vit != null && groups.isNotEmpty()) {
+                class MultiPred(val prefixIdx: Int, val entryIdx: Int, val score: Int)
+                val convPrefixes = ArrayList<String>()
+                val mpreds = ArrayList<MultiPred>()
+                val minSplit = maxOf(1, key.length - 6)
+                for (p in (key.length - 1) downTo minSplit) {
+                    val nodesAtP = vit.forwardNodes[p]
+                    if (nodesAtP.isEmpty()) continue
+                    val tail = key.substring(p)
+                    val startIdx = findFirstPrefixGroup(tail)
+                    if (startIdx < 0) continue
+
+                    val prevNode = nodesAtP.minByOrNull { it.minCost }!!
+                    val prefixVit = runViterbiNBest(key.substring(0, p), 1)
+                    val convPrefix = prefixVit.nBest.firstOrNull() ?: key.substring(0, p)
+                    val prefixIdx = convPrefixes.size
+                    convPrefixes.add(convPrefix)
+
+                    var scanned = 0
+                    for (gi in startIdx until groups.size) {
+                        if (scanned++ >= 12000) break
+                        val grp = groups[gi]
+                        if (!grp.reading.startsWith(tail)) break
+                        if (grp.reading == tail) continue
+                        val lenDelta = grp.reading.length - tail.length
+                        val take = minOf(grp.count, 2)
+                        for (k in 0 until take) {
+                            val entryIdx = grp.offset + k
+                            val le = lexEntries[entryIdx]
+                            if (tail.length == 1 && le.cost > 5200) continue
+                            val cc = getConnCost(prevNode.rid, le.lid)
+                            if (cc > 6000) continue
+                            val totalC = prevNode.minCost + cc + le.cost + lenDelta * 25
+                            val sc = 7600 - (totalC / 4).coerceAtMost(4800)
+                            mpreds.add(MultiPred(prefixIdx, entryIdx, sc))
+                        }
+                    }
+                }
+                mpreds.sortByDescending { it.score }
+                for (m in mpreds.take(12)) add(convPrefixes[m.prefixIdx] + lexEntries[m.entryIdx].surface, m.score, key)
+            }
+
+            if (key.length >= 2 && suffixes.isNotEmpty() && groups.isNotEmpty()) {
+                val gIdx = findReadingGroup(key)
+                if (gIdx >= 0) {
+                    val grp = groups[gIdx]
+                    for (k in 0 until minOf(grp.count, 2)) {
+                        val le = lexEntries[grp.offset + k]
+                        for (suf in suffixes) {
+                            val cc = getConnCost(le.rid, suf.lid)
+                            if (cc < 3600 && le.cost < 5000) {
+                                add(le.surface + suf.surface, 6500 - (cc + le.cost + suf.cost) / 6, key + suf.reading)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (pendingRomaji.isNotEmpty() && pendingRomaji.toString() != "n" && groups.isNotEmpty()) {
                 val pStr = pendingRomaji.toString()
-                val kanaPrefixes = romajiMap.entries
-                    .filter { it.key.startsWith(pStr) }
-                    .sortedBy { it.key.length }
-                    .map { committedHiragana.toString() + it.value }
+                val kanaPrefixes = romajiRules
+                    .filter { it.first.startsWith(pStr) }
+                    .sortedBy { it.first.length }
+                    .map { committedHiragana.toString() + it.second }
                     .distinct()
                     .take(10)
                 for (kp in kanaPrefixes) {
-                    var pScanned = 0
-                    for (e in systemJp) {
-                        if (!e.reading.startsWith(kp)) continue
-                        val sc = (if (e.reading == kp) 6300 else 5400) - (e.cost / 2).coerceAtMost(2400)
-                        add(e.word, sc)
-                        if (++pScanned >= 400) break
+                    val sIdx = findFirstPrefixGroup(kp)
+                    if (sIdx >= 0) {
+                        var scanned = 0
+                        for (gi in sIdx until groups.size) {
+                            if (scanned++ >= 60) break
+                            val grp = groups[gi]
+                            if (!grp.reading.startsWith(kp)) break
+                            val le = lexEntries[grp.offset]
+                            val sc = (if (grp.reading == kp) 6800 else 6100) - (le.cost / 3).coerceAtMost(3000)
+                            add(le.surface, sc, grp.reading)
+                        }
+                    } else if (kp.length >= 3) {
+                        val kpVit = runViterbiNBest(kp, 1)
+                        kpVit.nBest.firstOrNull()?.let { add(it, 6050, kp) }
                     }
                 }
             }
-            if (key.length >= 2) {
-                val clauses = buildClauseConversions(key, 8)
-                val baseClauseScore = if (hasExactMatch) 6600 else 7200
-                clauses.forEachIndexed { idx, w ->
-                    add(w, baseClauseScore - idx * 140)
+
+            if (key == "きょう" || key == "あした" || key == "きのう" || key == "いま" || key == "ことし") {
+                val cal = Calendar.getInstance()
+                if (key == "あした") cal.add(Calendar.DAY_OF_MONTH, 1)
+                else if (key == "きのう") cal.add(Calendar.DAY_OF_MONTH, -1)
+                when (key) {
+                    "いま" -> add(SimpleDateFormat("HH:mm", Locale.US).format(cal.time), 5200, key)
+                    "ことし" -> add("${cal.get(Calendar.YEAR)}年", 5200, key)
+                    else -> {
+                        add("${cal.get(Calendar.MONTH) + 1}月${cal.get(Calendar.DAY_OF_MONTH)}日", 5200, key)
+                        add(SimpleDateFormat("yyyy/MM/dd", Locale.US).format(cal.time), 5000, key)
+                    }
                 }
             }
-            if (key.length >= 3) {
-                val multiPreds = buildMultiWordPredictions(key, 10)
-                multiPreds.forEachIndexed { idx, w ->
-                    add(w, 6100 - idx * 110)
+
+            if (key.length <= 4) {
+                singleKanji[key]?.let { ks ->
+                    ks.take(12).forEachIndexed { idx, ch ->
+                        add(ch.toString(), 3400 - idx * 30, key)
+                    }
                 }
             }
-            add(key, 3000)
+
+            val hira = if (pendingRomaji.toString() == "n") committedHiragana.toString() + "ん" else display
+            add(hira, 4800, key)
             val kata = buildString {
-                for (c in key) append(if (c in '\u3041'..'\u3096') (c.code + 0x60).toChar() else c)
+                for (c in hira) append(if (c in '\u3041'..'\u3096') (c.code + 0x60).toChar() else c)
             }
-            if (kata != key) add(kata, 2500)
+            if (kata != hira) add(kata, 4700, key)
+            val halfKata = hiraganaToHalfKatakana(hira)
+            if (halfKata != hira && halfKata != kata) add(halfKata, 4500, key)
         } else {
-            add(display, 7500)
+            add(display, 8000, key)
             for (e in systemEn) {
-                if (e.word.equals(display, ignoreCase = true)) add(e.word, 7000)
+                if (e.word.equals(display, ignoreCase = true)) add(e.word, 7500, key)
                 else if (e.word.lowercase(Locale.ROOT).startsWith(lowerKey)) {
-                    add(e.word, 6500 - (e.rank / 4).coerceAtMost(2500) - e.word.length * 10)
+                    add(e.word, 6900 - (e.rank / 4).coerceAtMost(2500) - e.word.length * 10, key)
                 }
             }
         }
-        val cands = scored.entries.sortedByDescending { it.value }.map { it.key }.take(40)
-        return MozcCompositionState(display, cands)
-    }
 
-    private fun isHiraganaWord(s: String): Boolean =
-        s.isNotEmpty() && s.all { it in '\u3041'..'\u3096' }
-
-    private val particleCosts = mapOf(
-        "は" to 200, "が" to 200, "を" to 200, "に" to 200, "の" to 200,
-        "で" to 200, "と" to 210, "も" to 210, "へ" to 220, "や" to 230,
-        "か" to 230, "ね" to 240, "よ" to 240, "な" to 240, "わ" to 250,
-        "さ" to 260, "て" to 220, "た" to 220, "だ" to 220,
-        "から" to 240, "まで" to 240, "より" to 260, "けど" to 250, "けれど" to 260,
-        "ので" to 240, "のに" to 250, "って" to 240, "です" to 220, "ます" to 220,
-        "ました" to 230, "ません" to 240, "ない" to 250, "たい" to 250,
-        "する" to 260, "した" to 250, "して" to 250, "いる" to 260, "いた" to 260,
-        "ある" to 260, "あった" to 270, "なる" to 270, "なった" to 270,
-        "れる" to 280, "られる" to 280, "せる" to 290, "させる" to 290,
-        "できる" to 270, "ください" to 260, "ほしい" to 280,
-        "かも" to 280, "かな" to 280, "だよ" to 260, "だね" to 260,
-        "よね" to 260, "ですよ" to 250, "ですね" to 250, "ですか" to 250,
-        "ますか" to 250, "ながら" to 280, "ばかり" to 290, "だけ" to 260,
-        "しか" to 270, "くらい" to 280, "ぐらい" to 280, "など" to 270,
-        "とか" to 270, "でも" to 260, "だけど" to 270,
-        "ている" to 250, "ていた" to 250, "ておく" to 270, "てみる" to 270,
-        "てくる" to 270, "ていく" to 270, "ちゃう" to 290, "じゃう" to 290,
-        "なきゃ" to 300
-    )
-
-    private val singleParticles = setOf(
-        "は", "が", "を", "に", "の", "で", "と", "も", "へ", "や",
-        "か", "ね", "よ", "な", "わ", "さ", "て", "た", "だ"
-    )
-
-    private fun buildClauseConversions(key: String, maxResults: Int = 8): List<String> {
-        val n = key.length
-        if (n < 2) return emptyList()
-        val beamWidth = 10
-        val segPenalty = 1600
-        data class BeamState(val text: String, val cost: Int)
-        data class Edge(val nextIdx: Int, val word: String, val cost: Int)
-
-        val beams = Array(n + 1) { mutableListOf<BeamState>() }
-        beams[0].add(BeamState("", 0))
-
-        for (i in 0 until n) {
-            if (beams[i].isEmpty()) continue
-            val edges = ArrayList<Edge>()
-            val maxSpan = minOf(12, n - i)
-
-            for (span in 1..minOf(4, maxSpan)) {
-                val sub = key.substring(i, i + span)
-                particleCosts[sub]?.let { edges.add(Edge(i + span, sub, it)) }
-            }
-            for (e in userDict) {
-                if (e.reading.isNotEmpty() && e.word.isNotEmpty() && key.startsWith(e.reading, i)) {
-                    edges.add(Edge(i + e.reading.length, e.word, 100))
-                }
-            }
-            for (span in 1..maxSpan) {
-                val probe = key.substring(i, i + span)
-                var taken = 0
-                for (e in systemJp) {
-                    if (e.reading == probe) {
-                        var c = e.cost.coerceIn(50, 6000)
-                        if (span == 1 && probe in singleParticles && !isHiraganaWord(e.word)) {
-                            c += 2400
-                        }
-                        if (learningEnabled) {
-                            historyBoost["$probe\t${e.word}"]?.let { c -= (it * 300).coerceAtMost(1500) }
-                        }
-                        edges.add(Edge(i + span, e.word, c))
-                        if (++taken >= 5) break
-                    }
-                }
-            }
-            edges.add(Edge(i + 1, key.substring(i, i + 1), 4800))
-
-            for (st in beams[i]) {
-                for (edge in edges) {
-                    beams[edge.nextIdx].add(BeamState(st.text + edge.word, st.cost + edge.cost + segPenalty))
-                }
-            }
-            val nextBeam = beams[i + 1]
-            if (nextBeam.isNotEmpty()) {
-                nextBeam.sortBy { it.cost }
-                val seen = HashSet<String>()
-                val dedup = ArrayList<BeamState>(beamWidth)
-                for (bs in nextBeam) {
-                    if (seen.add(bs.text)) {
-                        dedup.add(bs)
-                        if (dedup.size >= beamWidth) break
-                    }
-                }
-                beams[i + 1] = dedup
-            }
-        }
-        return beams[n].map { it.text }.filter { it.isNotEmpty() && it != key }.take(maxResults)
-    }
-
-    private fun buildMultiWordPredictions(key: String, maxResults: Int = 10): List<String> {
-        val n = key.length
-        if (n < 3) return emptyList()
-        val out = ArrayList<String>()
-        val seen = HashSet<String>()
-        val minSplit = maxOf(1, n - 5)
-        for (p in (n - 1) downTo minSplit) {
-            val prefix = key.substring(0, p)
-            val tail = key.substring(p)
-            val convPrefix = userDict.firstOrNull { it.reading == prefix }?.word
-                ?: systemJp.firstOrNull { it.reading == prefix }?.word
-                ?: (if (p >= 2) buildClauseConversions(prefix, 1).firstOrNull() else null)
-                ?: continue
-
-            val tailCands = ArrayList<Pair<String, Int>>()
-            for (e in userDict) {
-                if (e.reading.startsWith(tail)) tailCands.add(e.word to -1000)
-            }
-            var scanned = 0
-            for (e in systemJp) {
-                if (!e.reading.startsWith(tail)) continue
-                val lenDelta = e.reading.length - tail.length
-                tailCands.add(e.word to (e.cost + lenDelta * 40))
-                if (++scanned >= 2000) break
-            }
-            tailCands.sortBy { it.second }
-            var addedForSplit = 0
-            for ((tw, _) in tailCands) {
-                val combined = convPrefix + tw
-                if (seen.add(combined)) {
-                    out.add(combined)
-                    if (out.size >= maxResults) return out
-                    if (++addedForSplit >= 3) break
-                }
-            }
-        }
-        return out
+        val sorted = scored.sortedByDescending { it.score }.take(80)
+        lastCandidatesInternal = sorted.map { CandInternal(it.text, it.consumedChars) }
+        return MozcCompositionState(display, sorted.map { it.text })
     }
 }

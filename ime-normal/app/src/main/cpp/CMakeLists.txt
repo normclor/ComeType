@@ -25,4 +25,4 @@ if(HAVE_EXTERNAL_LIBMOZC)
 endif()
 
 find_library(log-lib log)
-target_link_libraries(mozc_jni PRIVATE ${log-lib})
+target_link_libraries(mozc_jni PRIVATE ${log-lib} z)

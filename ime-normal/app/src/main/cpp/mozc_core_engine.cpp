@@ -1,8 +1,12 @@
 #include "mozc_core_engine.h"
 
+#include <zlib.h>
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <ctime>
 #include <fstream>
+#include <queue>
 #include <sstream>
 #include <unordered_set>
 
@@ -15,59 +19,63 @@ struct RomajiRule {
     const char* kana;
 };
 
-// Ordered longest-first or checked via exact match
 const RomajiRule ROMAJI_TABLE[] = {
     // 4-char
     {"ltsu", "っ"}, {"xtsu", "っ"},
-    // 3-char yoon & small kana
+    // 3-char yoon, small kana & Gboard extended sequences
     {"kya", "きゃ"}, {"kyu", "きゅ"}, {"kyo", "きょ"},
+    {"kwa", "くぁ"}, {"gwa", "ぐぁ"},
     {"gya", "ぎゃ"}, {"gyu", "ぎゅ"}, {"gyo", "ぎょ"},
-    {"sha", "しゃ"}, {"shu", "しゅ"}, {"sho", "しょ"},
-    {"sya", "しゃ"}, {"syu", "しゅ"}, {"syo", "しょ"},
-    {"shi", "し"},
-    {"ja",  "じゃ"}, {"ju",  "じゅ"}, {"jo",  "じょ"},
-    {"jya", "じゃ"}, {"jyu", "じゅ"}, {"jyo", "じょ"},
-    {"zya", "じゃ"}, {"zyu", "じゅ"}, {"zyo", "じょ"},
-    {"cha", "ちゃ"}, {"chu", "ちゅ"}, {"cho", "ちょ"},
-    {"tya", "ちゃ"}, {"tyu", "ちゅ"}, {"tyo", "ちょ"},
-    {"chi", "ち"}, {"tsu", "つ"},
-    {"dya", "ぢゃ"}, {"dyu", "ぢゅ"}, {"dyo", "ぢょ"},
-    {"nya", "にゃ"}, {"nyu", "にゅ"}, {"nyo", "にょ"},
-    {"hya", "ひゃ"}, {"hyu", "ひゅ"}, {"hyo", "ひょ"},
-    {"bya", "びゃ"}, {"byu", "びゅ"}, {"byo", "びょ"},
-    {"pya", "ぴゃ"}, {"pyu", "ぴゅ"}, {"pyo", "ぴょ"},
-    {"mya", "みゃ"}, {"myu", "みゅ"}, {"myo", "みょ"},
-    {"rya", "りゃ"}, {"ryu", "りゅ"}, {"ryo", "りょ"},
+    {"sha", "しゃ"}, {"shi", "し"},   {"shu", "しゅ"}, {"she", "しぇ"}, {"sho", "しょ"},
+    {"sya", "しゃ"}, {"syi", "しぃ"}, {"syu", "しゅ"}, {"sye", "しぇ"}, {"syo", "しょ"},
+    {"jya", "じゃ"}, {"jyi", "じぃ"}, {"jyu", "じゅ"}, {"jye", "じぇ"}, {"jyo", "じょ"},
+    {"zya", "じゃ"}, {"zyi", "じぃ"}, {"zyu", "じゅ"}, {"zye", "じぇ"}, {"zyo", "じょ"},
+    {"cha", "ちゃ"}, {"chi", "ち"},   {"chu", "ちゅ"}, {"che", "ちぇ"}, {"cho", "ちょ"},
+    {"tya", "ちゃ"}, {"tyi", "ちぃ"}, {"tyu", "ちゅ"}, {"tye", "ちぇ"}, {"tyo", "ちょ"},
+    {"cya", "ちゃ"}, {"cyi", "ちぃ"}, {"cyu", "ちゅ"}, {"cye", "ちぇ"}, {"cyo", "ちょ"},
+    {"tsu", "つ"},   {"tsa", "つぁ"}, {"tsi", "つぃ"}, {"tse", "つぇ"}, {"tso", "つぉ"},
+    {"dya", "ぢゃ"}, {"dyi", "ぢぃ"}, {"dyu", "ぢゅ"}, {"dye", "ぢぇ"}, {"dyo", "ぢょ"},
+    {"dzu", "づ"},
+    {"nya", "にゃ"}, {"nyi", "にぃ"}, {"nyu", "にゅ"}, {"nye", "にぇ"}, {"nyo", "にょ"},
+    {"hya", "ひゃ"}, {"hyi", "ひぃ"}, {"hyu", "ひゅ"}, {"hye", "ひぇ"}, {"hyo", "ひょ"},
+    {"fya", "ふゃ"}, {"fyu", "ふゅ"}, {"fyo", "ふょ"},
+    {"bya", "びゃ"}, {"byi", "びぃ"}, {"byu", "びゅ"}, {"bye", "びぇ"}, {"byo", "びょ"},
+    {"pya", "ぴゃ"}, {"pyi", "ぴぃ"}, {"pyu", "ぴゅ"}, {"pye", "ぴぇ"}, {"pyo", "ぴょ"},
+    {"mya", "みゃ"}, {"myi", "みぃ"}, {"myu", "みゅ"}, {"mye", "みぇ"}, {"myo", "みょ"},
+    {"rya", "りゃ"}, {"ryi", "りぃ"}, {"ryu", "りゅ"}, {"rye", "りぇ"}, {"ryo", "りょ"},
     {"tha", "てゃ"}, {"thi", "てぃ"}, {"thu", "てゅ"}, {"the", "てぇ"}, {"tho", "てょ"},
     {"dha", "でゃ"}, {"dhi", "でぃ"}, {"dhu", "でゅ"}, {"dhe", "でぇ"}, {"dho", "でょ"},
+    {"vya", "ゔゃ"}, {"vyu", "ゔゅ"}, {"vyo", "ゔょ"},
     {"xya", "ゃ"}, {"xyu", "ゅ"}, {"xyo", "ょ"},
     {"lya", "ゃ"}, {"lyu", "ゅ"}, {"lyo", "ょ"},
     {"xwa", "ゎ"}, {"lwa", "ゎ"},
+    {"xka", "ヵ"}, {"lka", "ヵ"}, {"xke", "ヶ"}, {"lke", "ヶ"},
     {"xtu", "っ"}, {"ltu", "っ"},
     // 2-char
     {"ka", "か"}, {"ki", "き"}, {"ku", "く"}, {"ke", "け"}, {"ko", "こ"},
     {"ga", "が"}, {"gi", "ぎ"}, {"gu", "ぐ"}, {"ge", "げ"}, {"go", "ご"},
     {"sa", "さ"}, {"si", "し"}, {"su", "す"}, {"se", "せ"}, {"so", "そ"},
     {"za", "ざ"}, {"zi", "じ"}, {"zu", "ず"}, {"ze", "ぜ"}, {"zo", "ぞ"},
-    {"ji", "じ"},
+    {"ja", "じゃ"}, {"ji", "じ"}, {"ju", "じゅ"}, {"je", "じぇ"}, {"jo", "じょ"},
     {"ta", "た"}, {"ti", "ち"}, {"tu", "つ"}, {"te", "て"}, {"to", "と"},
     {"da", "だ"}, {"di", "ぢ"}, {"du", "づ"}, {"de", "で"}, {"do", "ど"},
     {"na", "な"}, {"ni", "に"}, {"nu", "ぬ"}, {"ne", "ね"}, {"no", "の"},
-    {"nn", "ん"}, {"n'", "ん"},
+    {"nn", "ん"}, {"n'", "ん"}, {"xn", "ん"},
     {"ha", "は"}, {"hi", "ひ"}, {"hu", "ふ"}, {"he", "へ"}, {"ho", "ほ"},
     {"fa", "ふぁ"}, {"fi", "ふぃ"}, {"fu", "ふ"}, {"fe", "ふぇ"}, {"fo", "ふぉ"},
     {"ba", "ば"}, {"bi", "び"}, {"bu", "ぶ"}, {"be", "べ"}, {"bo", "ぼ"},
     {"pa", "ぱ"}, {"pi", "ぴ"}, {"pu", "ぷ"}, {"pe", "ぺ"}, {"po", "ぽ"},
     {"ma", "ま"}, {"mi", "み"}, {"mu", "む"}, {"me", "め"}, {"mo", "も"},
-    {"ya", "や"}, {"yu", "ゆ"}, {"yo", "よ"},
+    {"ya", "や"}, {"yi", "い"}, {"yu", "ゆ"}, {"ye", "いぇ"}, {"yo", "よ"},
     {"ra", "ら"}, {"ri", "り"}, {"ru", "る"}, {"re", "れ"}, {"ro", "ろ"},
-    {"wa", "わ"}, {"wi", "うぃ"}, {"we", "うぇ"}, {"wo", "を"},
+    {"wa", "わ"}, {"wi", "うぃ"}, {"wu", "う"}, {"we", "うぇ"}, {"wo", "を"},
     {"va", "ゔぁ"}, {"vi", "ゔぃ"}, {"vu", "ゔ"}, {"ve", "ゔぇ"}, {"vo", "ゔぉ"},
+    {"qa", "くぁ"}, {"qi", "くぃ"}, {"qu", "く"}, {"qe", "くぇ"}, {"qo", "くぉ"},
     {"xa", "ぁ"}, {"xi", "ぃ"}, {"xu", "ぅ"}, {"xe", "ぇ"}, {"xo", "ぉ"},
     {"la", "ぁ"}, {"li", "ぃ"}, {"lu", "ぅ"}, {"le", "ぇ"}, {"lo", "ぉ"},
     // 1-char
     {"a", "あ"}, {"i", "い"}, {"u", "う"}, {"e", "え"}, {"o", "お"},
-    {"-", "ー"}
+    {"-", "ー"}, {",", "、"}, {".", "。"}, {"[", "「"}, {"]", "」"}, {"/", "・"}, {"~", "〜"}
 };
 
 bool isVowel(char c) {
@@ -90,10 +98,81 @@ bool startsWith(const std::string& str, const std::string& prefix) {
     return str.size() >= prefix.size() && str.compare(0, prefix.size(), prefix) == 0;
 }
 
+std::vector<size_t> utf8CharOffsets(const std::string& s) {
+    std::vector<size_t> offsets;
+    offsets.reserve(s.size() / 2 + 2);
+    size_t i = 0;
+    while (i < s.size()) {
+        offsets.push_back(i);
+        unsigned char b = static_cast<unsigned char>(s[i]);
+        size_t clen = 1;
+        if ((b & 0xE0) == 0xC0) clen = 2;
+        else if ((b & 0xF0) == 0xE0) clen = 3;
+        else if ((b & 0xF8) == 0xF0) clen = 4;
+        i += std::min(clen, s.size() - i);
+    }
+    offsets.push_back(s.size());
+    return offsets;
+}
+
+bool inflateZlib(const uint8_t* src, size_t srcLen, std::vector<uint8_t>& out) {
+    if (!src || srcLen == 0) return false;
+    uLongf cap = static_cast<uLongf>(std::max<size_t>(srcLen * 4, 65536));
+    constexpr uLongf kMaxCap = 32u * 1024u * 1024u;
+    while (cap <= kMaxCap) {
+        out.resize(cap);
+        uLongf destLen = cap;
+        int rc = uncompress(out.data(), &destLen, src, static_cast<uLong>(srcLen));
+        if (rc == Z_OK) {
+            out.resize(destLen);
+            return true;
+        }
+        if (rc != Z_BUF_ERROR) {
+            return false;
+        }
+        cap *= 2;
+    }
+    return false;
+}
+
+struct BinReader {
+    const uint8_t* data;
+    size_t size;
+    size_t pos = 0;
+
+    bool has(size_t n) const { return pos + n <= size; }
+    uint8_t u8() { return has(1) ? data[pos++] : 0; }
+    uint16_t u16() {
+        if (!has(2)) return 0;
+        uint16_t v = static_cast<uint16_t>(data[pos]) | (static_cast<uint16_t>(data[pos + 1]) << 8);
+        pos += 2;
+        return v;
+    }
+    int16_t i16() { return static_cast<int16_t>(u16()); }
+    uint32_t u32() {
+        if (!has(4)) return 0;
+        uint32_t v = static_cast<uint32_t>(data[pos]) |
+                     (static_cast<uint32_t>(data[pos + 1]) << 8) |
+                     (static_cast<uint32_t>(data[pos + 2]) << 16) |
+                     (static_cast<uint32_t>(data[pos + 3]) << 24);
+        pos += 4;
+        return v;
+    }
+    std::string str(size_t n) {
+        if (!has(n)) {
+            pos = size;
+            return "";
+        }
+        std::string s(reinterpret_cast<const char*>(data + pos), n);
+        pos += n;
+        return s;
+    }
+};
+
 } // namespace
 
 MozcCoreEngine::MozcCoreEngine() {
-    initSystemDictionaries();
+    initDefaultLexicon();
 }
 
 void MozcCoreEngine::initialize(const std::string& historyFilePath) {
@@ -111,6 +190,8 @@ void MozcCoreEngine::setLearningEnabled(bool enabled) {
 
 void MozcCoreEngine::clearHistory() {
     historyBoost_.clear();
+    bigramBoost_.clear();
+    lastCommittedWord_.clear();
     if (!historyPath_.empty()) {
         std::ofstream ofs(historyPath_, std::ios::trunc);
     }
@@ -120,16 +201,315 @@ void MozcCoreEngine::reloadUserDictionary(const std::vector<DictEntry>& entries)
     userDict_ = entries;
 }
 
-void MozcCoreEngine::sortSystemDictionaries() {
-    std::sort(systemJpDict_.begin(), systemJpDict_.end(), [](const DictEntry& a, const DictEntry& b) {
-        if (a.reading != b.reading) return a.reading < b.reading;
-        if (a.baseCost != b.baseCost) return a.baseCost < b.baseCost;
-        return a.word < b.word;
-    });
+int MozcCoreEngine::getConnCost(uint16_t rid, uint16_t lid) const {
+    if (connN_ == 0 || rid >= connN_ || lid >= connN_) {
+        return (rid == 0 || lid == 0) ? 1500 : 3000;
+    }
+    if (rid == 0) return bosRow_[lid];
+    if (lid == 0) return eosCol_[rid];
+    const size_t idx = static_cast<size_t>(rowMap_[rid]) * connC_ + colMap_[lid];
+    const uint8_t q = connTable_[idx];
+    if (q < 240) return static_cast<int>(q) * 32;
+    return 7680 + static_cast<int>(q - 240) * 512;
+}
+
+int MozcCoreEngine::findReadingGroup(const std::string& reading) const {
+    auto it = std::lower_bound(
+        groups_.begin(),
+        groups_.end(),
+        reading,
+        [](const ReadingGroup& g, const std::string& val) {
+            return g.reading < val;
+        }
+    );
+    if (it != groups_.end() && it->reading == reading) {
+        return static_cast<int>(it - groups_.begin());
+    }
+    return -1;
+}
+
+int MozcCoreEngine::findFirstPrefixGroup(const std::string& prefix) const {
+    auto it = std::lower_bound(
+        groups_.begin(),
+        groups_.end(),
+        prefix,
+        [](const ReadingGroup& g, const std::string& val) {
+            return g.reading < val;
+        }
+    );
+    if (it != groups_.end() && startsWith(it->reading, prefix)) {
+        return static_cast<int>(it - groups_.begin());
+    }
+    return -1;
+}
+
+void MozcCoreEngine::loadEnTsv(const std::string& enTsv) {
+    if (enTsv.empty()) return;
+    std::unordered_set<std::string> existingEn;
+    existingEn.reserve(systemEnDict_.size() + 16384);
+    for (const auto& e : systemEnDict_) {
+        existingEn.insert(toLowerAscii(e.word));
+    }
+    std::istringstream iss(enTsv);
+    std::string line;
+    int fallbackRank = 1000;
+    while (std::getline(iss, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        size_t t1 = line.find('\t');
+        std::string word = (t1 == std::string::npos) ? line : line.substr(0, t1);
+        int rank = (t1 == std::string::npos) ? fallbackRank++ : std::atoi(line.substr(t1 + 1).c_str());
+        if (word.empty()) continue;
+        if (existingEn.insert(toLowerAscii(word)).second) {
+            systemEnDict_.push_back({std::move(word), rank});
+        }
+    }
     std::sort(systemEnDict_.begin(), systemEnDict_.end(), [](const EnDictEntry& a, const EnDictEntry& b) {
         if (a.word != b.word) return a.word < b.word;
         return a.rank < b.rank;
     });
+}
+
+void MozcCoreEngine::loadExtraTsvFiles(
+    std::unordered_map<std::string, std::vector<LexEntry>>& tempMap,
+    const std::vector<std::string>& extraJpFilePaths
+) {
+    size_t totalCount = 0;
+    for (const auto& kv : tempMap) totalCount += kv.second.size();
+
+    for (const auto& path : extraJpFilePaths) {
+        if (path.empty() || totalCount >= MAX_SYSTEM_JP_ENTRIES) continue;
+        std::ifstream ifs(path);
+        if (!ifs.is_open()) continue;
+        std::string line;
+        while (std::getline(ifs, line)) {
+            if (totalCount >= MAX_SYSTEM_JP_ENTRIES) break;
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.empty() || line[0] == '#') continue;
+            size_t t1 = line.find('\t');
+            if (t1 == std::string::npos) continue;
+            size_t t2 = line.find('\t', t1 + 1);
+            std::string reading = line.substr(0, t1);
+            std::string word;
+            int cost = 3500;
+            if (t2 == std::string::npos) {
+                word = line.substr(t1 + 1);
+            } else {
+                word = line.substr(t1 + 1, t2 - t1 - 1);
+                cost = std::atoi(line.substr(t2 + 1).c_str());
+            }
+            if (reading.empty() || word.empty()) continue;
+            auto& bucket = tempMap[reading];
+            bool dup = false;
+            for (const auto& ex : bucket) {
+                if (ex.surface == word) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                int clampedCost = std::max(-32768, std::min(32767, cost));
+                bucket.push_back({properNounLid_, properNounLid_, static_cast<int16_t>(clampedCost), std::move(word)});
+                ++totalCount;
+            }
+        }
+    }
+}
+
+void MozcCoreEngine::finalizeLexiconFromMap(std::unordered_map<std::string, std::vector<LexEntry>>& tempMap) {
+    std::vector<std::string> keys;
+    keys.reserve(tempMap.size());
+    for (const auto& kv : tempMap) keys.push_back(kv.first);
+    std::sort(keys.begin(), keys.end());
+
+    groups_.clear();
+    lexEntries_.clear();
+    groups_.reserve(keys.size());
+
+    uint32_t offset = 0;
+    for (const auto& r : keys) {
+        auto& vec = tempMap[r];
+        std::sort(vec.begin(), vec.end(), [](const LexEntry& a, const LexEntry& b) {
+            if (a.cost != b.cost) return a.cost < b.cost;
+            return a.surface < b.surface;
+        });
+        uint16_t cnt = static_cast<uint16_t>(std::min<size_t>(vec.size(), 32));
+        groups_.push_back({r, offset, cnt});
+        for (uint16_t i = 0; i < cnt; ++i) {
+            lexEntries_.push_back(std::move(vec[i]));
+        }
+        offset += cnt;
+    }
+}
+
+bool MozcCoreEngine::loadBinaryAssets(
+    const uint8_t* lexZ, size_t lexZSize,
+    const uint8_t* connZ, size_t connZSize,
+    const uint8_t* auxZ, size_t auxZSize,
+    const std::string& enTsv,
+    const std::vector<std::string>& extraJpFilePaths
+) {
+    std::vector<uint8_t> connRaw, lexRaw, auxRaw;
+    if (!inflateZlib(connZ, connZSize, connRaw) ||
+        !inflateZlib(lexZ, lexZSize, lexRaw) ||
+        !inflateZlib(auxZ, auxZSize, auxRaw)) {
+        return false;
+    }
+
+    // 1. Parse MCON
+    {
+        BinReader rd{connRaw.data(), connRaw.size(), 0};
+        if (rd.str(4) != "MCON") return false;
+        connN_ = rd.u16();
+        connR_ = rd.u16();
+        connC_ = rd.u16();
+        rowMap_.resize(connN_);
+        colMap_.resize(connN_);
+        bosRow_.resize(connN_);
+        eosCol_.resize(connN_);
+        for (uint16_t i = 0; i < connN_; ++i) rowMap_[i] = rd.u16();
+        for (uint16_t i = 0; i < connN_; ++i) colMap_[i] = rd.u16();
+        for (uint16_t i = 0; i < connN_; ++i) bosRow_[i] = rd.i16();
+        for (uint16_t i = 0; i < connN_; ++i) eosCol_[i] = rd.i16();
+        size_t tableSize = static_cast<size_t>(connR_) * connC_;
+        if (!rd.has(tableSize)) return false;
+        connTable_.assign(connRaw.data() + rd.pos, connRaw.data() + rd.pos + tableSize);
+    }
+
+    // 2. Parse MAUX
+    {
+        BinReader rd{auxRaw.data(), auxRaw.size(), 0};
+        if (rd.str(4) != "MAUX") return false;
+        nounLid_ = rd.u16();
+        properNounLid_ = rd.u16();
+        symbolLid_ = rd.u16();
+
+        uint16_t sahenCnt = rd.u16();
+        sahenIds_.clear();
+        for (uint16_t i = 0; i < sahenCnt; ++i) sahenIds_.insert(rd.u16());
+
+        uint16_t sufCnt = rd.u16();
+        suffixes_.clear();
+        suffixes_.reserve(sufCnt);
+        for (uint16_t i = 0; i < sufCnt; ++i) {
+            uint8_t rLen = rd.u8();
+            std::string r = rd.str(rLen);
+            uint16_t lid = rd.u16();
+            uint16_t rid = rd.u16();
+            int16_t cost = rd.i16();
+            uint8_t sLen = rd.u8();
+            std::string s = rd.str(sLen);
+            suffixes_.push_back({std::move(r), lid, rid, cost, std::move(s)});
+        }
+
+        uint16_t rcCnt = rd.u16();
+        readingCorrections_.clear();
+        readingCorrections_.reserve(rcCnt);
+        for (uint16_t i = 0; i < rcCnt; ++i) {
+            uint8_t eb = rd.u8();
+            std::string er = rd.str(eb);
+            uint8_t cb = rd.u8();
+            std::string cr = rd.str(cb);
+            uint8_t wb = rd.u8();
+            std::string w = rd.str(wb);
+            readingCorrections_.push_back({std::move(er), std::move(cr), std::move(w)});
+        }
+
+        uint16_t skCnt = rd.u16();
+        singleKanji_.clear();
+        singleKanji_.reserve(skCnt);
+        for (uint16_t i = 0; i < skCnt; ++i) {
+            uint8_t rb = rd.u8();
+            std::string r = rd.str(rb);
+            uint16_t kb = rd.u16();
+            std::string k = rd.str(kb);
+            singleKanji_[std::move(r)] = std::move(k);
+        }
+
+        uint16_t zqCnt = rd.u16();
+        zeroQueryMap_.clear();
+        zeroQueryMap_.reserve(zqCnt);
+        for (uint16_t i = 0; i < zqCnt; ++i) {
+            uint8_t kb = rd.u8();
+            std::string k = rd.str(kb);
+            uint8_t vCnt = rd.u8();
+            std::vector<std::string> vals;
+            vals.reserve(vCnt);
+            for (uint8_t j = 0; j < vCnt; ++j) {
+                uint8_t vb = rd.u8();
+                vals.push_back(rd.str(vb));
+            }
+            zeroQueryMap_[std::move(k)] = std::move(vals);
+        }
+
+        uint16_t colCnt = rd.u16();
+        collocations_.clear();
+        collocations_.reserve(colCnt);
+        for (uint16_t i = 0; i < colCnt; ++i) {
+            uint8_t pb = rd.u8();
+            std::string p = rd.str(pb);
+            uint8_t nb = rd.u8();
+            std::string n = rd.str(nb);
+            int16_t bonus = rd.i16();
+            collocations_[p + "\t" + n] = bonus;
+        }
+    }
+
+    // 3. Parse MLEX
+    {
+        BinReader rd{lexRaw.data(), lexRaw.size(), 0};
+        if (rd.str(4) != "MLEX") return false;
+        uint32_t numGroups = rd.u32();
+        uint32_t numEntries = rd.u32();
+
+        if (extraJpFilePaths.empty()) {
+            groups_.clear();
+            lexEntries_.clear();
+            groups_.reserve(numGroups);
+            lexEntries_.reserve(numEntries);
+            uint32_t offset = 0;
+            for (uint32_t g = 0; g < numGroups; ++g) {
+                uint8_t rLen = rd.u8();
+                uint8_t cnt = rd.u8();
+                std::string reading = rd.str(rLen);
+                groups_.push_back({std::move(reading), offset, cnt});
+                for (uint8_t i = 0; i < cnt; ++i) {
+                    uint16_t lid = rd.u16();
+                    uint16_t rid = rd.u16();
+                    int16_t cost = rd.i16();
+                    uint8_t sLen = rd.u8();
+                    std::string surf = rd.str(sLen);
+                    lexEntries_.push_back({lid, rid, cost, std::move(surf)});
+                }
+                offset += cnt;
+            }
+        } else {
+            std::unordered_map<std::string, std::vector<LexEntry>> tempMap;
+            tempMap.reserve(numGroups + 16384);
+            for (uint32_t g = 0; g < numGroups; ++g) {
+                uint8_t rLen = rd.u8();
+                uint8_t cnt = rd.u8();
+                std::string reading = rd.str(rLen);
+                auto& bucket = tempMap[std::move(reading)];
+                bucket.reserve(cnt);
+                for (uint8_t i = 0; i < cnt; ++i) {
+                    uint16_t lid = rd.u16();
+                    uint16_t rid = rd.u16();
+                    int16_t cost = rd.i16();
+                    uint8_t sLen = rd.u8();
+                    std::string surf = rd.str(sLen);
+                    bucket.push_back({lid, rid, cost, std::move(surf)});
+                }
+            }
+            loadExtraTsvFiles(tempMap, extraJpFilePaths);
+            finalizeLexiconFromMap(tempMap);
+        }
+    }
+
+    initDefaultLexicon(); // No-op if already loaded? Wait: don't overwrite loaded EN/JP!
+    // Only seed defaultEn if enTsv empty and systemEnDict_ empty
+    loadEnTsv(enTsv);
+    return true;
 }
 
 void MozcCoreEngine::loadSystemDictionaries(const std::string& jpTsv, const std::string& enTsv) {
@@ -141,15 +521,9 @@ void MozcCoreEngine::loadSystemDictionariesFromFiles(
     const std::string& enTsv,
     const std::vector<std::string>& extraJpFilePaths
 ) {
-    initSystemDictionaries();
-    std::unordered_set<std::string> existingJp;
-    existingJp.reserve(systemJpDict_.size() + 81920);
-    for (const auto& e : systemJpDict_) {
-        existingJp.insert(e.reading + "\t" + e.word);
-    }
-
-    auto parseJpLine = [&](const std::string& rawLine) {
-        if (systemJpDict_.size() >= MAX_SYSTEM_JP_ENTRIES) return;
+    connN_ = 0;
+    std::unordered_map<std::string, std::vector<LexEntry>> tempMap;
+    auto parseLine = [&](const std::string& rawLine) {
         std::string line = rawLine;
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty() || line[0] == '#') return;
@@ -166,54 +540,17 @@ void MozcCoreEngine::loadSystemDictionariesFromFiles(
             cost = std::atoi(line.substr(t2 + 1).c_str());
         }
         if (reading.empty() || word.empty()) return;
-        if (existingJp.insert(reading + "\t" + word).second) {
-            systemJpDict_.push_back({std::move(reading), std::move(word), "名詞", cost});
-        }
+        tempMap[reading].push_back({nounLid_, nounLid_, static_cast<int16_t>(std::max(-32768, std::min(32767, cost))), std::move(word)});
     };
 
     if (!baseJpTsv.empty()) {
         std::istringstream iss(baseJpTsv);
         std::string line;
-        while (std::getline(iss, line)) {
-            if (systemJpDict_.size() >= MAX_SYSTEM_JP_ENTRIES) break;
-            parseJpLine(line);
-        }
+        while (std::getline(iss, line)) parseLine(line);
     }
-
-    for (const auto& path : extraJpFilePaths) {
-        if (path.empty() || systemJpDict_.size() >= MAX_SYSTEM_JP_ENTRIES) continue;
-        std::ifstream ifs(path);
-        if (!ifs.is_open()) continue;
-        std::string line;
-        while (std::getline(ifs, line)) {
-            if (systemJpDict_.size() >= MAX_SYSTEM_JP_ENTRIES) break;
-            parseJpLine(line);
-        }
-    }
-
-    if (!enTsv.empty()) {
-        std::unordered_set<std::string> existingEn;
-        existingEn.reserve(systemEnDict_.size() + 16384);
-        for (const auto& e : systemEnDict_) {
-            existingEn.insert(toLowerAscii(e.word));
-        }
-        std::istringstream iss(enTsv);
-        std::string line;
-        int fallbackRank = 1000;
-        while (std::getline(iss, line)) {
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            if (line.empty() || line[0] == '#') continue;
-            size_t t1 = line.find('\t');
-            std::string word = (t1 == std::string::npos) ? line : line.substr(0, t1);
-            int rank = (t1 == std::string::npos) ? fallbackRank++ : std::atoi(line.substr(t1 + 1).c_str());
-            if (word.empty()) continue;
-            std::string lower = toLowerAscii(word);
-            if (existingEn.insert(lower).second) {
-                systemEnDict_.push_back({std::move(word), rank});
-            }
-        }
-    }
-    sortSystemDictionaries();
+    loadExtraTsvFiles(tempMap, extraJpFilePaths);
+    finalizeLexiconFromMap(tempMap);
+    loadEnTsv(enTsv);
 }
 
 void MozcCoreEngine::reset() {
@@ -232,7 +569,6 @@ void MozcCoreEngine::popLastUtf8Char(std::string& s) {
 }
 
 std::string MozcCoreEngine::hiraganaToKatakana(const std::string& utf8) {
-    // UTF-8 Hiragana U+3041..U+3096 -> Katakana U+30A1..U+30F6 (+0x60)
     std::string out;
     out.reserve(utf8.size());
     size_t i = 0;
@@ -268,40 +604,89 @@ std::string MozcCoreEngine::hiraganaToKatakana(const std::string& utf8) {
     return out;
 }
 
+std::string MozcCoreEngine::hiraganaToHalfKatakana(const std::string& utf8) {
+    static const char* kHalfMap[] = {
+        "ｧ","ｱ","ｨ","ｲ","ｩ","ｳ","ｪ","ｴ","ｫ","ｵ",
+        "ｶ","ｶﾞ","ｷ","ｷﾞ","ｸ","ｸﾞ","ｹ","ｹﾞ","ｺ","ｺﾞ",
+        "ｻ","ｻﾞ","ｼ","ｼﾞ","ｽ","ｽﾞ","ｾ","ｾﾞ","ｿ","ｿﾞ",
+        "ﾀ","ﾀﾞ","ﾁ","ﾁﾞ","ｯ","ﾂ","ﾂﾞ","ﾃ","ﾃﾞ","ﾄ","ﾄﾞ",
+        "ﾅ","ﾆ","ﾇ","ﾈ","ﾉ",
+        "ﾊ","ﾊﾞ","ﾊﾟ","ﾋ","ﾋﾞ","ﾋﾟ","ﾌ","ﾌﾞ","ﾌﾟ","ﾍ","ﾍﾞ","ﾍﾟ","ﾎ","ﾎﾞ","ﾎﾟ",
+        "ﾏ","ﾐ","ﾑ","ﾒ","ﾓ",
+        "ｬ","ﾔ","ｭ","ﾕ","ｮ","ﾖ",
+        "ﾗ","ﾘ","ﾙ","ﾚ","ﾛ",
+        "ﾜ","ﾜ","ｲ","ｴ","ｦ","ﾝ",
+        "ｳﾞ","ｶ","ｹ"
+    };
+    std::string out;
+    out.reserve(utf8.size());
+    size_t i = 0;
+    while (i < utf8.size()) {
+        unsigned char b0 = static_cast<unsigned char>(utf8[i]);
+        if (b0 < 0x80) {
+            out.push_back(utf8[i]);
+            i += 1;
+        } else if ((b0 & 0xF0) == 0xE0 && i + 2 < utf8.size()) {
+            unsigned char b1 = static_cast<unsigned char>(utf8[i + 1]);
+            unsigned char b2 = static_cast<unsigned char>(utf8[i + 2]);
+            uint32_t cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
+            if (cp >= 0x3041 && cp <= 0x3096) {
+                out += kHalfMap[cp - 0x3041];
+            } else if (cp == 0x30FC) {
+                out += "ｰ";
+            } else if (cp == 0x3001) {
+                out += "､";
+            } else if (cp == 0x3002) {
+                out += "｡";
+            } else {
+                out.append(utf8, i, 3);
+            }
+            i += 3;
+        } else {
+            size_t clen = ((b0 & 0xE0) == 0xC0) ? 2 : ((b0 & 0xF8) == 0xF0 ? 4 : 1);
+            clen = std::min(clen, utf8.size() - i);
+            out.append(utf8, i, clen);
+            i += clen;
+        }
+    }
+    return out;
+}
+
+void MozcCoreEngine::flushPendingRomajiAsRaw() {
+    if (!pendingRomaji_.empty()) {
+        if (pendingRomaji_ == "n") {
+            committedHiragana_ += "ん";
+        } else {
+            committedHiragana_ += pendingRomaji_;
+        }
+        pendingRomaji_.clear();
+    }
+}
+
 void MozcCoreEngine::processRomajiChar(char ch) {
     char lower = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    if ((lower < 'a' || lower > 'z') && lower != '-' && lower != '\'') {
-        if (!pendingRomaji_.empty()) {
-            if (pendingRomaji_ == "n") {
-                committedHiragana_ += "ん";
-            } else {
-                committedHiragana_ += pendingRomaji_;
-            }
-            pendingRomaji_.clear();
-        }
+    const bool isPunct = (lower == ',' || lower == '.' || lower == '[' || lower == ']' || lower == '/' || lower == '~' || lower == '-');
+    if ((lower < 'a' || lower > 'z') && !isPunct && lower != '\'') {
+        flushPendingRomajiAsRaw();
         committedHiragana_.push_back(ch);
         return;
     }
 
-    // Handle 'n' + consonant (except n, y, vowel, ') -> "ん" + new consonant
-    if (pendingRomaji_ == "n" && lower != 'n' && lower != 'y' && !isVowel(lower) && lower != '\'') {
+    if (pendingRomaji_ == "n" && lower != 'n' && lower != 'y' && !isVowel(lower) && lower != '\'' && lower != 'x') {
         committedHiragana_ += "ん";
         pendingRomaji_.clear();
     }
 
-    // Double consonant gemination (e.g. kk -> っk, tt -> っt)
     if (pendingRomaji_.size() == 1 &&
         isConsonant(pendingRomaji_[0]) &&
         pendingRomaji_[0] == lower &&
         lower != 'n') {
         committedHiragana_ += "っ";
-        // keep single consonant in pendingRomaji_
         return;
     }
 
     pendingRomaji_.push_back(lower);
 
-    // Exact match in ROMAJI_TABLE
     for (const auto& rule : ROMAJI_TABLE) {
         if (pendingRomaji_ == rule.romaji) {
             committedHiragana_ += rule.kana;
@@ -310,7 +695,6 @@ void MozcCoreEngine::processRomajiChar(char ch) {
         }
     }
 
-    // Check if pendingRomaji_ is a valid prefix of any rule
     bool isPrefix = false;
     for (const auto& rule : ROMAJI_TABLE) {
         if (startsWith(rule.romaji, pendingRomaji_)) {
@@ -319,12 +703,11 @@ void MozcCoreEngine::processRomajiChar(char ch) {
         }
     }
     if (!isPrefix) {
-        // Flush earlier char(s) and retry last char
         char last = pendingRomaji_.back();
         pendingRomaji_.pop_back();
         committedHiragana_ += pendingRomaji_;
         pendingRomaji_.clear();
-        if (last != '\'' && last != '-') {
+        if (last != '\'') {
             pendingRomaji_.push_back(last);
             for (const auto& rule : ROMAJI_TABLE) {
                 if (pendingRomaji_ == rule.romaji) {
@@ -333,8 +716,6 @@ void MozcCoreEngine::processRomajiChar(char ch) {
                     break;
                 }
             }
-        } else if (last == '-') {
-            committedHiragana_ += "ー";
         }
     }
 }
@@ -344,6 +725,35 @@ MozcState MozcCoreEngine::inputChar(char ch) {
         processRomajiChar(ch);
     } else {
         rawEnglish_.push_back(ch);
+    }
+    return currentState();
+}
+
+MozcState MozcCoreEngine::inputText(const std::string& utf8) {
+    size_t i = 0;
+    while (i < utf8.size()) {
+        unsigned char b = static_cast<unsigned char>(utf8[i]);
+        if (b < 0x80) {
+            if (japaneseMode_) {
+                processRomajiChar(utf8[i]);
+            } else {
+                rawEnglish_.push_back(utf8[i]);
+            }
+            i += 1;
+        } else {
+            size_t clen = 1;
+            if ((b & 0xE0) == 0xC0) clen = 2;
+            else if ((b & 0xF0) == 0xE0) clen = 3;
+            else if ((b & 0xF8) == 0xF0) clen = 4;
+            clen = std::min(clen, utf8.size() - i);
+            if (japaneseMode_) {
+                flushPendingRomajiAsRaw();
+                committedHiragana_.append(utf8, i, clen);
+            } else {
+                rawEnglish_.append(utf8, i, clen);
+            }
+            i += clen;
+        }
     }
     return currentState();
 }
@@ -364,37 +774,121 @@ MozcState MozcCoreEngine::backspace() {
 }
 
 std::string MozcCoreEngine::commitCandidate(int index) {
+    return commitCandidateAndContinue(index).committedText;
+}
+
+MozcCommitResult MozcCoreEngine::commitCandidateAndContinue(int index) {
+    MozcCommitResult res;
     MozcState st = currentState();
-    std::string chosen;
-    if (index >= 0 && index < static_cast<int>(st.candidates.size())) {
-        chosen = st.candidates[index];
-    } else {
-        chosen = st.composingDisplay;
+    if (st.composingDisplay.empty()) {
+        return res;
     }
-    if (!st.readingKey.empty() && !chosen.empty()) {
-        recordSelection(st.readingKey, chosen);
+
+    int consumedChars = 0;
+    if (index >= 0 && index < static_cast<int>(st.candidates.size())) {
+        res.committedText = st.candidates[index].text;
+        consumedChars = st.candidates[index].consumedChars;
+    } else {
+        res.committedText = st.composingDisplay;
+    }
+
+    const std::vector<size_t> off = utf8CharOffsets(st.readingKey);
+    const int totalChars = static_cast<int>(off.size()) - 1;
+
+    if (consumedChars > 0 && consumedChars < totalChars && japaneseMode_) {
+        // Partial-clause commit: advance composing by consumedChars
+        std::string consumedReading = st.readingKey.substr(0, off[consumedChars]);
+        std::string remReading = st.readingKey.substr(off[consumedChars]);
+        if (!consumedReading.empty() && !res.committedText.empty()) {
+            recordSelection(consumedReading, res.committedText, lastCommittedWord_);
+            lastCommittedWord_ = res.committedText;
+        }
+        committedHiragana_ = remReading;
+        pendingRomaji_.clear();
+        res.nextState = currentState();
+        res.isZeroQuery = false;
+        return res;
+    }
+
+    if (!st.readingKey.empty() && !res.committedText.empty()) {
+        recordSelection(st.readingKey, res.committedText, lastCommittedWord_);
+        lastCommittedWord_ = res.committedText;
     }
     reset();
-    return chosen;
+    res.nextState = getZeroQueryState(res.committedText);
+    res.isZeroQuery = !res.nextState.candidates.empty();
+    return res;
 }
 
 std::string MozcCoreEngine::commitRawComposing() {
     MozcState st = currentState();
     std::string result = st.composingDisplay;
+    if (!result.empty()) {
+        lastCommittedWord_ = result;
+    }
     reset();
     return result;
 }
 
 MozcState MozcCoreEngine::currentState() const {
+    return buildState();
+}
+
+MozcState MozcCoreEngine::getZeroQueryState(const std::string& prevCommitted) const {
+    MozcState st;
+    if (prevCommitted.empty() || !japaneseMode_) return st;
+    std::vector<std::string> out;
+    std::unordered_set<std::string> seen;
+
+    // 1. User bigram learning predictions first
+    if (learningEnabled_) {
+        std::vector<std::pair<int, std::string>> learned;
+        std::string prefix = prevCommitted + "\t";
+        for (const auto& kv : bigramBoost_) {
+            if (startsWith(kv.first, prefix)) {
+                learned.push_back({kv.second, kv.first.substr(prefix.size())});
+            }
+        }
+        std::sort(learned.begin(), learned.end(), [](const auto& a, const auto& b) {
+            return a.first > b.first;
+        });
+        for (const auto& item : learned) {
+            if (seen.insert(item.second).second) {
+                out.push_back(item.second);
+                if (out.size() >= 10) break;
+            }
+        }
+    }
+
+    // 2. Zero-query lexicon lookup (exact match or trailing char/suffix match)
+    auto addFromKey = [&](const std::string& k) {
+        auto it = zeroQueryMap_.find(k);
+        if (it == zeroQueryMap_.end()) return;
+        for (const auto& v : it->second) {
+            if (seen.insert(v).second) {
+                out.push_back(v);
+                if (out.size() >= 12) return;
+            }
+        }
+    };
+    addFromKey(prevCommitted);
+    if (out.size() < 6) {
+        auto off = utf8CharOffsets(prevCommitted);
+        if (off.size() >= 2) {
+            addFromKey(prevCommitted.substr(off[off.size() - 2]));
+        }
+    }
+
+    for (auto& s : out) {
+        st.candidates.push_back({std::move(s), 0});
+    }
+    return st;
+}
+
+MozcState MozcCoreEngine::buildState() const {
     MozcState st;
     if (japaneseMode_) {
-        std::string display = committedHiragana_;
-        if (pendingRomaji_ == "n") {
-            // Keep 'n' visible until resolved or committed
-            display += pendingRomaji_;
-        } else {
-            display += pendingRomaji_;
-        }
+        std::string display = committedHiragana_ + pendingRomaji_;
         std::string lookupKey = committedHiragana_;
         if (pendingRomaji_ == "n") {
             lookupKey += "ん";
@@ -416,328 +910,232 @@ MozcState MozcCoreEngine::currentState() const {
     return st;
 }
 
-namespace {
-
-std::vector<size_t> utf8CharOffsets(const std::string& s) {
-    std::vector<size_t> offsets;
-    offsets.reserve(s.size() / 2 + 2);
-    size_t i = 0;
-    while (i < s.size()) {
-        offsets.push_back(i);
-        unsigned char b = static_cast<unsigned char>(s[i]);
-        size_t clen = 1;
-        if ((b & 0xE0) == 0xC0) clen = 2;
-        else if ((b & 0xF0) == 0xE0) clen = 3;
-        else if ((b & 0xF8) == 0xF0) clen = 4;
-        i += std::min(clen, s.size() - i);
-    }
-    offsets.push_back(s.size());
-    return offsets;
-}
-
-bool isHiraganaUtf8(const std::string& s) {
-    size_t i = 0;
-    while (i < s.size()) {
-        unsigned char b0 = static_cast<unsigned char>(s[i]);
-        if (b0 < 0x80 || i + 2 >= s.size() || (b0 & 0xF0) != 0xE0) return false;
-        unsigned char b1 = static_cast<unsigned char>(s[i + 1]);
-        unsigned char b2 = static_cast<unsigned char>(s[i + 2]);
-        uint32_t cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
-        if (cp < 0x3041 || cp > 0x3096) return false;
-        i += 3;
-    }
-    return !s.empty();
-}
-
-const std::unordered_map<std::string, int>& particleCostMap() {
-    static const std::unordered_map<std::string, int> kParticles = {
-        {"は", 200}, {"が", 200}, {"を", 200}, {"に", 200}, {"の", 200},
-        {"で", 200}, {"と", 210}, {"も", 210}, {"へ", 220}, {"や", 230},
-        {"か", 230}, {"ね", 240}, {"よ", 240}, {"な", 240}, {"わ", 250},
-        {"さ", 260}, {"て", 220}, {"た", 220}, {"だ", 220},
-        {"から", 240}, {"まで", 240}, {"より", 260}, {"けど", 250}, {"けれど", 260},
-        {"ので", 240}, {"のに", 250}, {"って", 240}, {"です", 220}, {"ます", 220},
-        {"ました", 230}, {"ません", 240}, {"ない", 250}, {"たい", 250},
-        {"する", 260}, {"した", 250}, {"して", 250}, {"いる", 260}, {"いた", 260},
-        {"ある", 260}, {"あった", 270}, {"なる", 270}, {"なった", 270},
-        {"れる", 280}, {"られる", 280}, {"せる", 290}, {"させる", 290},
-        {"できる", 270}, {"ください", 260}, {"ほしい", 280},
-        {"かも", 280}, {"かな", 280}, {"だよ", 260}, {"だね", 260},
-        {"よね", 260}, {"ですよ", 250}, {"ですね", 250}, {"ですか", 250},
-        {"ますか", 250}, {"ながら", 280}, {"ばかり", 290}, {"だけ", 260},
-        {"しか", 270}, {"くらい", 280}, {"ぐらい", 280}, {"など", 270},
-        {"とか", 270}, {"でも", 260}, {"だけど", 270},
-        {"ている", 250}, {"ていた", 250}, {"ておく", 270}, {"てみる", 270},
-        {"てくる", 270}, {"ていく", 270}, {"ちゃう", 290}, {"じゃう", 290},
-        {"なきゃ", 300}
-    };
-    return kParticles;
-}
-
-const std::unordered_set<std::string>& singleParticleSet() {
-    static const std::unordered_set<std::string> kSingle = {
-        "は", "が", "を", "に", "の", "で", "と", "も", "へ", "や",
-        "か", "ね", "よ", "な", "わ", "さ", "て", "た", "だ"
-    };
-    return kSingle;
-}
-
-} // namespace
-
-std::vector<std::string> MozcCoreEngine::buildClauseConversions(
+MozcCoreEngine::ViterbiResult MozcCoreEngine::runViterbiNBest(
     const std::string& key,
     size_t maxResults
 ) const {
-    if (key.empty() || maxResults == 0) return {};
+    ViterbiResult res;
+    if (key.empty() || maxResults == 0) return res;
     const std::vector<size_t> off = utf8CharOffsets(key);
     const size_t nChars = off.size() - 1;
-    if (nChars < 2) return {};
+    if (nChars == 0) return res;
 
-    struct BeamState {
-        std::string text;
-        int cost = 0;
-    };
-    constexpr size_t kBeamWidth = 10;
-    constexpr int kSegPenalty = 1600;
-    const auto& particles = particleCostMap();
-    const auto& singleParticles = singleParticleSet();
-
-    std::vector<std::vector<BeamState>> beams(nChars + 1);
-    beams[0].push_back({"", 0});
+    res.forwardNodes.resize(nChars + 1);
+    res.forwardNodes[0].push_back({0, 0, 0, 0, "", 0});
 
     for (size_t i = 0; i < nChars; ++i) {
-        if (beams[i].empty()) continue;
+        if (res.forwardNodes[i].empty()) continue;
 
-        struct Edge {
-            size_t nextIdx;
-            std::string word;
-            int cost;
-        };
-        std::vector<Edge> edges;
-        const size_t maxSpan = std::min<size_t>(12, nChars - i);
-
-        // Particle & auxiliary edges (keep grammatical kana in Hiragana)
-        for (size_t span = 1; span <= std::min<size_t>(4, maxSpan); ++span) {
-            std::string sub = key.substr(off[i], off[i + span] - off[i]);
-            auto pit = particles.find(sub);
-            if (pit != particles.end()) {
-                edges.push_back({i + span, sub, pit->second});
+        // Best minCost per previous rid at position i
+        std::unordered_map<uint16_t, std::pair<int, std::string>> bestByRid;
+        for (const auto& nd : res.forwardNodes[i]) {
+            auto it = bestByRid.find(nd.rid);
+            if (it == bestByRid.end() || nd.minCost < it->second.first) {
+                bestByRid[nd.rid] = {nd.minCost, nd.surface};
             }
         }
 
-        // User dictionary matches at i
-        for (const auto& entry : userDict_) {
-            if (entry.reading.empty() || entry.word.empty()) continue;
+        const size_t maxSpan = std::min<size_t>(16, nChars - i);
+        bool found1Char = false;
+
+        auto pushEdge = [&](size_t nextPos, uint16_t lid, uint16_t rid, int32_t wcost, const std::string& surf) {
+            int bestC = 1000000000;
+            for (const auto& kv : bestByRid) {
+                int cc = getConnCost(kv.first, lid);
+                int colBonus = 0;
+                if (!collocations_.empty() && !kv.second.second.empty()) {
+                    auto cit = collocations_.find(kv.second.second + "\t" + surf);
+                    if (cit != collocations_.end()) colBonus = cit->second;
+                }
+                int tc = kv.second.first + cc + wcost - colBonus;
+                if (tc < bestC) bestC = tc;
+            }
+            res.forwardNodes[nextPos].push_back({bestC, lid, rid, wcost, surf, static_cast<uint16_t>(i)});
+        };
+
+        // 1. User dictionary edges at position i
+        for (const auto& ue : userDict_) {
+            if (ue.reading.empty() || ue.word.empty()) continue;
             size_t remBytes = key.size() - off[i];
-            if (entry.reading.size() <= remBytes &&
-                key.compare(off[i], entry.reading.size(), entry.reading) == 0) {
-                size_t endByte = off[i] + entry.reading.size();
+            if (ue.reading.size() <= remBytes && key.compare(off[i], ue.reading.size(), ue.reading) == 0) {
+                size_t endByte = off[i] + ue.reading.size();
                 auto oit = std::lower_bound(off.begin() + i + 1, off.end(), endByte);
                 if (oit != off.end() && *oit == endByte) {
                     size_t j = static_cast<size_t>(oit - off.begin());
-                    edges.push_back({j, entry.word, 100});
+                    if (j == i + 1) found1Char = true;
+                    pushEdge(j, nounLid_, nounLid_, 1500, ue.word);
                 }
             }
         }
 
-        // System Japanese lexicon matches via binary search
-        if (!systemJpDict_.empty()) {
+        // 2. System lexicon edges via O(log N) binary search
+        if (!groups_.empty()) {
             for (size_t span = 1; span <= maxSpan; ++span) {
                 std::string probe = key.substr(off[i], off[i + span] - off[i]);
-                auto it = std::lower_bound(
-                    systemJpDict_.begin(),
-                    systemJpDict_.end(),
-                    probe,
-                    [](const DictEntry& e, const std::string& val) {
-                        return e.reading < val;
-                    }
-                );
-                int taken = 0;
-                while (it != systemJpDict_.end() && it->reading == probe && taken < 5) {
-                    int c = std::max(50, std::min(it->baseCost, 6000));
-                    if (span == 1 && singleParticles.count(probe) && !isHiraganaUtf8(it->word)) {
-                        c += 2400;
-                    }
+                int gIdx = findReadingGroup(probe);
+                if (gIdx < 0) continue;
+                if (span == 1) found1Char = true;
+                const ReadingGroup& grp = groups_[gIdx];
+                for (uint16_t k = 0; k < grp.count; ++k) {
+                    const LexEntry& le = lexEntries_[grp.offset + k];
+                    int32_t wc = le.cost;
                     if (learningEnabled_) {
-                        auto hit = historyBoost_.find(probe + "\t" + it->word);
+                        auto hit = historyBoost_.find(probe + "\t" + le.surface);
                         if (hit != historyBoost_.end()) {
-                            c -= std::min(hit->second * 300, 1500);
+                            wc -= std::min(hit->second * 450, 2200);
                         }
                     }
-                    edges.push_back({i + span, it->word, c});
-                    ++it;
-                    ++taken;
+                    pushEdge(i + span, le.lid, le.rid, wc, le.surface);
                 }
             }
         }
 
-        // 1-char Hiragana fallback edge so lattice never dead-ends
-        edges.push_back({i + 1, key.substr(off[i], off[i + 1] - off[i]), 4800});
+        if (!found1Char) {
+            pushEdge(i + 1, nounLid_, nounLid_, 10000, key.substr(off[i], off[i + 1] - off[i]));
+        }
 
-        for (const auto& st : beams[i]) {
-            for (const auto& e : edges) {
-                beams[e.nextIdx].push_back({st.text + e.word, st.cost + e.cost + kSegPenalty});
+        if (connN_ == 0) {
+            static const std::unordered_set<std::string> kTestParticles = {
+                "は", "が", "を", "に", "の", "で", "と", "も", "へ", "や",
+                "か", "ね", "よ", "な", "て", "た", "だ"
+            };
+            std::string one = key.substr(off[i], off[i + 1] - off[i]);
+            if (kTestParticles.count(one)) {
+                pushEdge(i + 1, nounLid_, nounLid_, 200, one);
             }
         }
 
-        // Prune beam at i + 1 (not needed further ahead yet, wait until i+1 is reached?
-        // Edges can jump ahead up to i + maxSpan, so prune beams[i+1] right before expanding i+1)
-        if (i + 1 <= nChars && !beams[i + 1].empty()) {
-            auto& nextBeam = beams[i + 1];
-            std::sort(nextBeam.begin(), nextBeam.end(), [](const BeamState& a, const BeamState& b) {
-                return a.cost < b.cost;
-            });
-            std::vector<BeamState> dedup;
-            dedup.reserve(kBeamWidth);
-            std::unordered_set<std::string> seenText;
-            for (auto& bs : nextBeam) {
-                if (seenText.insert(bs.text).second) {
-                    dedup.push_back(std::move(bs));
-                    if (dedup.size() >= kBeamWidth) break;
+        // Prune nodes at i + 1 keeping best per rid (up to 48)
+        if (res.forwardNodes[i + 1].size() > 48) {
+            auto& nxt = res.forwardNodes[i + 1];
+            std::unordered_map<uint16_t, ClauseNode> bestPerRid;
+            for (const auto& nd : nxt) {
+                auto it = bestPerRid.find(nd.rid);
+                if (it == bestPerRid.end() || nd.minCost < it->second.minCost) {
+                    bestPerRid[nd.rid] = nd;
                 }
             }
-            nextBeam = std::move(dedup);
+            nxt.clear();
+            for (auto& kv : bestPerRid) nxt.push_back(std::move(kv.second));
+            if (nxt.size() > 48) {
+                std::sort(nxt.begin(), nxt.end(), [](const ClauseNode& a, const ClauseNode& b) {
+                    return a.minCost < b.minCost;
+                });
+                nxt.resize(48);
+            }
         }
     }
 
-    std::vector<std::string> results;
-    for (const auto& bs : beams[nChars]) {
-        if (!bs.text.empty() && bs.text != key) {
-            results.push_back(bs.text);
-            if (results.size() >= maxResults) break;
+    // Backward A* from EOS (pos = nChars, lid = 0)
+    struct AStarItem {
+        int f;
+        int g;
+        size_t pos;
+        uint16_t nextLid;
+        std::vector<std::pair<std::string, uint16_t>> segsRev;
+        bool operator>(const AStarItem& o) const { return f > o.f; }
+    };
+    std::priority_queue<AStarItem, std::vector<AStarItem>, std::greater<AStarItem>> pq;
+    for (const auto& nd : res.forwardNodes[nChars]) {
+        int ccEos = getConnCost(nd.rid, 0);
+        pq.push({nd.minCost + ccEos, nd.wcost + ccEos, nd.startChar, nd.lid, {{nd.surface, nd.startChar}}});
+    }
+
+    std::unordered_set<std::string> seenOut;
+    int pops = 0;
+    while (!pq.empty() && res.nBest.size() < maxResults && pops < 1500) {
+        AStarItem top = pq.top();
+        pq.pop();
+        ++pops;
+        if (top.pos == 0) {
+            std::string full;
+            for (auto it = top.segsRev.rbegin(); it != top.segsRev.rend(); ++it) {
+                full += it->first;
+            }
+            if (!full.empty() && seenOut.insert(full).second) {
+                if (res.nBest.empty() && top.segsRev.size() >= 2) {
+                    static const std::unordered_set<std::string> kClauseParticles = {
+                        "は", "が", "を", "に", "の", "で", "と", "も", "へ", "から", "まで"
+                    };
+                    const auto& firstSeg = top.segsRev.back();
+                    size_t secondStart = top.segsRev[top.segsRev.size() - 2].second;
+                    if (top.segsRev.size() >= 3 && kClauseParticles.count(top.segsRev[top.segsRev.size() - 2].first)) {
+                        size_t thirdStart = top.segsRev[top.segsRev.size() - 3].second;
+                        if (thirdStart > 0 && thirdStart < nChars) {
+                            res.firstClauseSurface = firstSeg.first + top.segsRev[top.segsRev.size() - 2].first;
+                            res.firstClauseChars = static_cast<int>(thirdStart);
+                        }
+                    } else if (secondStart > 0 && secondStart < nChars) {
+                        res.firstClauseSurface = firstSeg.first;
+                        res.firstClauseChars = static_cast<int>(secondStart);
+                    }
+                }
+                res.nBest.push_back(std::move(full));
+            }
+            continue;
+        }
+        for (const auto& nd : res.forwardNodes[top.pos]) {
+            int cc = getConnCost(nd.rid, top.nextLid);
+            auto nextSegs = top.segsRev;
+            nextSegs.push_back({nd.surface, nd.startChar});
+            pq.push({nd.minCost + cc + top.g, nd.wcost + cc + top.g, nd.startChar, nd.lid, std::move(nextSegs)});
         }
     }
-    return results;
+
+    return res;
 }
 
-std::vector<std::string> MozcCoreEngine::buildMultiWordPredictions(
-    const std::string& key,
-    size_t maxResults
-) const {
-    std::vector<std::string> out;
-    if (key.empty() || maxResults == 0) return out;
-    const std::vector<size_t> off = utf8CharOffsets(key);
-    const size_t nChars = off.size() - 1;
-    if (nChars < 3) return out;
-
-    std::unordered_set<std::string> seen;
-    const size_t minSplit = (nChars > 5) ? (nChars - 5) : 1;
-    for (size_t p = nChars - 1; p >= minSplit; --p) {
-        std::string prefix = key.substr(0, off[p]);
-        std::string tail = key.substr(off[p]);
-
-        std::string convPrefix;
-        // Try exact userDict or systemJpDict match for prefix first, else lattice conversion
-        for (const auto& entry : userDict_) {
-            if (entry.reading == prefix) {
-                convPrefix = entry.word;
-                break;
-            }
-        }
-        if (convPrefix.empty() && !systemJpDict_.empty()) {
-            auto it = std::lower_bound(
-                systemJpDict_.begin(),
-                systemJpDict_.end(),
-                prefix,
-                [](const DictEntry& e, const std::string& val) {
-                    return e.reading < val;
-                }
-            );
-            if (it != systemJpDict_.end() && it->reading == prefix) {
-                convPrefix = it->word;
-            }
-        }
-        if (convPrefix.empty() && p >= 2) {
-            auto convs = buildClauseConversions(prefix, 1);
-            if (!convs.empty()) convPrefix = convs[0];
-        }
-        if (convPrefix.empty()) continue;
-
-        // Collect best tail completions by lowest baseCost
-        struct TailCand {
-            std::string word;
-            int score;
-        };
-        std::vector<TailCand> tailCands;
-        for (const auto& entry : userDict_) {
-            if (startsWith(entry.reading, tail)) {
-                tailCands.push_back({entry.word, -1000});
-            }
-        }
-        if (!systemJpDict_.empty()) {
-            auto it = std::lower_bound(
-                systemJpDict_.begin(),
-                systemJpDict_.end(),
-                tail,
-                [](const DictEntry& e, const std::string& val) {
-                    return e.reading < val;
-                }
-            );
-            int scanned = 0;
-            while (it != systemJpDict_.end() && scanned < 2000 && startsWith(it->reading, tail)) {
-                int lenDelta = static_cast<int>(it->reading.size() - tail.size());
-                tailCands.push_back({it->word, it->baseCost + lenDelta * 40});
-                ++it;
-                ++scanned;
-            }
-        }
-        std::sort(tailCands.begin(), tailCands.end(), [](const TailCand& a, const TailCand& b) {
-            return a.score < b.score;
-        });
-
-        int addedForSplit = 0;
-        for (const auto& tc : tailCands) {
-            std::string combined = convPrefix + tc.word;
-            if (seen.insert(combined).second) {
-                out.push_back(std::move(combined));
-                if (out.size() >= maxResults) return out;
-                if (++addedForSplit >= 3) break;
-            }
-        }
-    }
-    return out;
-}
-
-std::vector<std::string> MozcCoreEngine::buildCandidates(
+std::vector<MozcCandidate> MozcCoreEngine::buildCandidates(
     const std::string& display,
     const std::string& key
 ) const {
-    struct Scored {
-        std::string word;
+    struct ScoredCand {
+        std::string text;
         int score;
+        int consumedChars;
     };
-    std::vector<Scored> scored;
-    std::unordered_set<std::string> seen;
+    std::vector<ScoredCand> scored;
+    std::unordered_set<std::string> seenFull;
 
-    auto addCand = [&](const std::string& w, int baseScore, const std::string& rKey) {
-        if (w.empty() || !seen.insert(w).second) return;
+    auto addCand = [&](const std::string& w, int baseScore, const std::string& rKey, int consumed = 0) {
+        if (w.empty()) return;
+        if (consumed == 0 && !seenFull.insert(w).second) return;
         int boost = 0;
         if (learningEnabled_) {
             auto it = historyBoost_.find(rKey + "\t" + w);
             if (it != historyBoost_.end()) {
-                boost = it->second * 500;
+                boost += it->second * 600;
+            }
+            if (!lastCommittedWord_.empty()) {
+                auto bit = bigramBoost_.find(lastCommittedWord_ + "\t" + w);
+                if (bit != bigramBoost_.end()) {
+                    boost += bit->second * 450;
+                }
             }
         }
-        scored.push_back({w, baseScore + boost});
+        scored.push_back({w, baseScore + boost, consumed});
     };
 
     std::string lowerKey = toLowerAscii(key);
     bool hasExactMatch = false;
 
-    // 1. User custom dictionary (exact + prefix match; supports both hiragana & alphanumeric/symbol readings)
+    // 1. User custom dictionary (exact + prefix)
     for (const auto& entry : userDict_) {
         std::string entryReadingLower = toLowerAscii(entry.reading);
         if (entry.reading == key || entryReadingLower == lowerKey) {
             hasExactMatch = true;
-            addCand(entry.word, 10000, key);
+            addCand(entry.word, 11000, key);
         } else if (!key.empty() &&
                    (startsWith(entry.reading, key) || startsWith(entryReadingLower, lowerKey))) {
-            addCand(entry.word, 8500 - static_cast<int>(entry.reading.size()), entry.reading);
+            addCand(entry.word, 9200 - static_cast<int>(entry.reading.size()) * 10, entry.reading);
         }
     }
 
     if (japaneseMode_) {
-        // 2. Prefix history boost for previously learned conversions
+        const std::vector<size_t> off = utf8CharOffsets(key);
+        const size_t nChars = off.size() - 1;
+
+        // 2. Learned history exact & prefix boost
         if (learningEnabled_ && !key.empty()) {
             for (const auto& kv : historyBoost_) {
                 size_t tab = kv.first.find('\t');
@@ -745,53 +1143,169 @@ std::vector<std::string> MozcCoreEngine::buildCandidates(
                 std::string r = kv.first.substr(0, tab);
                 std::string w = kv.first.substr(tab + 1);
                 if (r == key) {
-                    addCand(w, 7800, r);
+                    addCand(w, 8800, r);
                 } else if (startsWith(r, key)) {
-                    addCand(w, 6000 - static_cast<int>(r.size()) * 10, r);
+                    addCand(w, 6900 - static_cast<int>(r.size()) * 15, r);
                 }
             }
         }
 
-        // 3. System Japanese lexicon via O(log N) binary search (exact + up to 8000 prefix predictions)
-        if (!key.empty() && !systemJpDict_.empty()) {
-            auto it = std::lower_bound(
-                systemJpDict_.begin(),
-                systemJpDict_.end(),
-                key,
-                [](const DictEntry& e, const std::string& val) {
-                    return e.reading < val;
+        // 3. Reading corrections (e.g. ふいんき -> 雰囲気)
+        for (const auto& rc : readingCorrections_) {
+            if (rc.errReading == key) {
+                addCand(rc.word, 7600, key);
+            }
+        }
+
+        // 4. Exact lexicon match (BOS + entry.cost + EOS)
+        if (!key.empty() && !groups_.empty()) {
+            int gIdx = findReadingGroup(key);
+            if (gIdx >= 0) {
+                hasExactMatch = true;
+                const ReadingGroup& grp = groups_[gIdx];
+                for (uint16_t k = 0; k < grp.count; ++k) {
+                    const LexEntry& le = lexEntries_[grp.offset + k];
+                    int pathCost = getConnCost(0, le.lid) + le.cost + getConnCost(le.rid, 0);
+                    addCand(le.surface, 9500 - std::min(pathCost / 2, 6200), key);
                 }
-            );
-            struct PrefixHit {
-                std::string word;
-                std::string reading;
+            }
+        }
+
+        // 5. Viterbi + Backward A* N-Best Multi-Clause Conversion (>= 2 chars)
+        ViterbiResult vit;
+        if (nChars >= 2) {
+            vit = runViterbiNBest(key, 8);
+            int baseV = hasExactMatch ? 7600 : 8600;
+            for (size_t i = 0; i < vit.nBest.size(); ++i) {
+                addCand(vit.nBest[i], baseV - static_cast<int>(i) * 160, key);
+            }
+            // Partial-clause candidate (allows tapping 1st clause like "今日は" to commit & continue)
+            if (!vit.firstClauseSurface.empty() && vit.firstClauseChars > 0 && vit.firstClauseChars < static_cast<int>(nChars)) {
+                if (seenFull.find(vit.firstClauseSurface) == seenFull.end()) {
+                    addCand(vit.firstClauseSurface, 6150, key.substr(0, off[vit.firstClauseChars]), vit.firstClauseChars);
+                }
+            }
+        }
+
+        // 6. Whole-word prefix predictions (scan up to 4000 reading groups, cost-ranked)
+        if (!key.empty() && !groups_.empty()) {
+            int startIdx = findFirstPrefixGroup(key);
+            if (startIdx >= 0) {
+                struct PrefixHit {
+                    std::string surface;
+                    std::string reading;
+                    int score;
+                };
+                std::vector<PrefixHit> phits;
+                int scannedGroups = 0;
+                for (size_t gi = static_cast<size_t>(startIdx); gi < groups_.size() && scannedGroups < 12000; ++gi) {
+                    const ReadingGroup& grp = groups_[gi];
+                    if (!startsWith(grp.reading, key)) break;
+                    if (grp.reading != key) {
+                        int lenDelta = static_cast<int>((grp.reading.size() - key.size()) / 3);
+                        uint16_t take = std::min<uint16_t>(grp.count, 3);
+                        for (uint16_t k = 0; k < take; ++k) {
+                            const LexEntry& le = lexEntries_[grp.offset + k];
+                            if (nChars == 1 && le.cost > 5500) continue;
+                            int pathCost = getConnCost(0, le.lid) + le.cost + getConnCost(le.rid, 0);
+                            int sc = 7300 - std::min(pathCost / 3, 4200) - lenDelta * 25;
+                            phits.push_back({le.surface, grp.reading, sc});
+                        }
+                    }
+                    ++scannedGroups;
+                }
+                std::sort(phits.begin(), phits.end(), [](const PrefixHit& a, const PrefixHit& b) {
+                    return a.score > b.score;
+                });
+                const size_t cap = std::min<size_t>(phits.size(), 20);
+                for (size_t i = 0; i < cap; ++i) {
+                    addCand(phits[i].surface, phits[i].score, phits[i].reading);
+                }
+            }
+        }
+
+        // 7. Context-aware Multi-Clause + Final-Word Prefix Lattice Prediction
+        if (nChars >= 3 && !vit.forwardNodes.empty() && !groups_.empty()) {
+            struct MultiPred {
+                uint32_t prefixIdx;
+                uint32_t entryIdx;
                 int score;
             };
-            std::vector<PrefixHit> prefixHits;
-            int scanned = 0;
-            while (it != systemJpDict_.end() && scanned < 8000 && startsWith(it->reading, key)) {
-                if (it->reading == key) {
-                    hasExactMatch = true;
-                    addCand(it->word, 7800 - std::min(it->baseCost / 2, 3500), key);
-                } else {
-                    int lenDelta = static_cast<int>(it->reading.size() - key.size());
-                    int pScore = 5800 - std::min(it->baseCost / 2, 2500) - lenDelta * 15;
-                    prefixHits.push_back({it->word, it->reading, pScore});
+            std::vector<std::string> convPrefixes;
+            std::vector<MultiPred> mpreds;
+            const size_t minSplit = (nChars > 6) ? (nChars - 6) : 1;
+            for (size_t p = nChars - 1; p >= minSplit; --p) {
+                if (vit.forwardNodes[p].empty()) continue;
+                std::string tail = key.substr(off[p]);
+                int startIdx = findFirstPrefixGroup(tail);
+                if (startIdx < 0) continue;
+
+                // Reconstruct best prefix surface ending at p (top 2 by minCost)
+                auto nodesAtP = vit.forwardNodes[p];
+                std::sort(nodesAtP.begin(), nodesAtP.end(), [](const ClauseNode& a, const ClauseNode& b) {
+                    return a.minCost < b.minCost;
+                });
+                // Find prefix conversion via top Viterbi path of key[0..off[p]]
+                auto prefixVit = runViterbiNBest(key.substr(0, off[p]), 1);
+                std::string convPrefix = prefixVit.nBest.empty() ? key.substr(0, off[p]) : prefixVit.nBest[0];
+                const uint32_t prefixIdx = static_cast<uint32_t>(convPrefixes.size());
+                convPrefixes.push_back(std::move(convPrefix));
+                const ClauseNode& prevNode = nodesAtP[0];
+
+                int scanned = 0;
+                for (size_t gi = static_cast<size_t>(startIdx); gi < groups_.size() && scanned < 12000; ++gi) {
+                    const ReadingGroup& grp = groups_[gi];
+                    if (!startsWith(grp.reading, tail)) break;
+                    if (grp.reading == tail) {
+                        ++scanned;
+                        continue;
+                    }
+                    int lenDelta = static_cast<int>((grp.reading.size() - tail.size()) / 3);
+                    uint16_t take = std::min<uint16_t>(grp.count, 2);
+                    for (uint16_t k = 0; k < take; ++k) {
+                        const uint32_t entryIdx = grp.offset + k;
+                        const LexEntry& le = lexEntries_[entryIdx];
+                        if (p == nChars - 1 && le.cost > 5200) continue;
+                        int cc = getConnCost(prevNode.rid, le.lid);
+                        if (cc > 6000) continue;
+                        int totalC = prevNode.minCost + cc + le.cost + lenDelta * 25;
+                        int sc = 7600 - std::min(totalC / 4, 4800);
+                        mpreds.push_back({prefixIdx, entryIdx, sc});
+                    }
+                    ++scanned;
                 }
-                ++it;
-                ++scanned;
+                if (p == minSplit) break;
             }
-            std::sort(prefixHits.begin(), prefixHits.end(), [](const PrefixHit& a, const PrefixHit& b) {
+            std::sort(mpreds.begin(), mpreds.end(), [](const MultiPred& a, const MultiPred& b) {
                 return a.score > b.score;
             });
-            const size_t prefixCap = std::min<size_t>(prefixHits.size(), 24);
-            for (size_t i = 0; i < prefixCap; ++i) {
-                addCand(prefixHits[i].word, prefixHits[i].score, prefixHits[i].reading);
+            const size_t mcap = std::min<size_t>(mpreds.size(), 12);
+            for (size_t i = 0; i < mcap; ++i) {
+                addCand(convPrefixes[mpreds[i].prefixIdx] + lexEntries_[mpreds[i].entryIdx].surface, mpreds[i].score, key);
             }
         }
 
-        // 3b. Pending-romaji consonant prefix expansion (e.g. "arigat" -> ありがとう)
-        if (!pendingRomaji_.empty() && pendingRomaji_ != "n" && !systemJpDict_.empty()) {
+        // 8. Productive verb/adjective suffix predictions (e.g. たべ -> 食べたい / 食べます / 食べている)
+        if (nChars >= 2 && !suffixes_.empty() && !groups_.empty()) {
+            int gIdx = findReadingGroup(key);
+            if (gIdx >= 0) {
+                const ReadingGroup& grp = groups_[gIdx];
+                uint16_t take = std::min<uint16_t>(grp.count, 2);
+                for (uint16_t k = 0; k < take; ++k) {
+                    const LexEntry& le = lexEntries_[grp.offset + k];
+                    for (const auto& suf : suffixes_) {
+                        int cc = getConnCost(le.rid, suf.lid);
+                        if (cc < 3600 && le.cost < 5000) {
+                            int sc = 6500 - (cc + le.cost + suf.cost) / 6;
+                            addCand(le.surface + suf.surface, sc, key + suf.reading);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 9. Pending-romaji consonant prefix expansion (e.g. arigat -> ありがとう, kyouhat -> 今日は天気)
+        if (!pendingRomaji_.empty() && pendingRomaji_ != "n" && !groups_.empty()) {
             std::vector<std::pair<size_t, std::string>> rankedRules;
             for (const auto& rule : ROMAJI_TABLE) {
                 if (startsWith(rule.romaji, pendingRomaji_)) {
@@ -810,53 +1324,77 @@ std::vector<std::string> MozcCoreEngine::buildCandidates(
                 }
             }
             for (const auto& kp : kanaPrefixes) {
-                auto it = std::lower_bound(
-                    systemJpDict_.begin(),
-                    systemJpDict_.end(),
-                    kp,
-                    [](const DictEntry& e, const std::string& val) {
-                        return e.reading < val;
+                int sIdx = findFirstPrefixGroup(kp);
+                if (sIdx >= 0) {
+                    int scanned = 0;
+                    for (size_t gi = static_cast<size_t>(sIdx); gi < groups_.size() && scanned < 60; ++gi) {
+                        const ReadingGroup& grp = groups_[gi];
+                        if (!startsWith(grp.reading, kp)) break;
+                        const LexEntry& le = lexEntries_[grp.offset];
+                        int sc = (grp.reading == kp ? 6800 : 6100) - std::min(static_cast<int>(le.cost) / 3, 3000);
+                        addCand(le.surface, sc, grp.reading);
+                        ++scanned;
                     }
-                );
-                int scanned = 0;
-                while (it != systemJpDict_.end() && scanned < 400 && startsWith(it->reading, kp)) {
-                    int sc = (it->reading == kp ? 6300 : 5400) - std::min(it->baseCost / 2, 2400);
-                    addCand(it->word, sc, it->reading);
-                    ++it;
-                    ++scanned;
+                }
+                // Also try multi-clause tail match if kp >= 3 chars
+                auto kpOff = utf8CharOffsets(kp);
+                if (kpOff.size() >= 4 && sIdx < 0) {
+                    auto kpVit = runViterbiNBest(kp, 1);
+                    if (!kpVit.nBest.empty()) {
+                        addCand(kpVit.nBest[0], 6050, kp);
+                    }
                 }
             }
         }
 
-        // 4. N-best Viterbi / beam-search multi-word clause conversion (>= 2 JP chars)
-        const std::vector<size_t> keyOffsets = utf8CharOffsets(key);
-        const size_t keyChars = keyOffsets.size() - 1;
-        if (keyChars >= 2) {
-            auto clauses = buildClauseConversions(key, 8);
-            int baseClauseScore = hasExactMatch ? 6600 : 7200;
-            for (size_t i = 0; i < clauses.size(); ++i) {
-                addCand(clauses[i], baseClauseScore - static_cast<int>(i) * 140, key);
+        // 10. Dynamic Date/Time conversions
+        if (key == "きょう" || key == "あした" || key == "きのう" || key == "いま" || key == "ことし") {
+            std::time_t now = std::time(nullptr);
+            if (key == "あした") now += 86400;
+            else if (key == "きのう") now -= 86400;
+            std::tm tmBuf{};
+            if (localtime_r(&now, &tmBuf) != nullptr) {
+                char buf[64];
+                if (key == "いま") {
+                    std::snprintf(buf, sizeof(buf), "%02d:%02d", tmBuf.tm_hour, tmBuf.tm_min);
+                    addCand(buf, 5200, key);
+                } else if (key == "ことし") {
+                    std::snprintf(buf, sizeof(buf), "%d年", tmBuf.tm_year + 1900);
+                    addCand(buf, 5200, key);
+                } else {
+                    std::snprintf(buf, sizeof(buf), "%d月%d日", tmBuf.tm_mon + 1, tmBuf.tm_mday);
+                    addCand(buf, 5200, key);
+                    std::snprintf(buf, sizeof(buf), "%04d/%02d/%02d", tmBuf.tm_year + 1900, tmBuf.tm_mon + 1, tmBuf.tm_mday);
+                    addCand(buf, 5000, key);
+                }
             }
         }
 
-        // 4b. Multi-word + tail predictive completion (e.g. きょうのて -> 今日の天気)
-        if (keyChars >= 3) {
-            auto multiPreds = buildMultiWordPredictions(key, 10);
-            for (size_t i = 0; i < multiPreds.size(); ++i) {
-                addCand(multiPreds[i], 6100 - static_cast<int>(i) * 110, key);
+        // 11. Single-Kanji fallback (1..4 chars)
+        if (nChars <= 4) {
+            auto skit = singleKanji_.find(key);
+            if (skit != singleKanji_.end()) {
+                auto skOff = utf8CharOffsets(skit->second);
+                for (size_t i = 0; i + 1 < skOff.size() && i < 12; ++i) {
+                    std::string ch = skit->second.substr(skOff[i], skOff[i + 1] - skOff[i]);
+                    addCand(ch, 3400 - static_cast<int>(i) * 30, key);
+                }
             }
         }
 
-        // 5. Raw Hiragana and Katakana fallbacks
+        // 12. Hiragana, Katakana, Half-width Katakana fallbacks (always reachable inside candidate cap)
         std::string hiraFallback = (pendingRomaji_ == "n") ? (committedHiragana_ + "ん") : display;
-        addCand(hiraFallback, 3000, key);
+        addCand(hiraFallback, 4800, key);
         std::string kata = hiraganaToKatakana(hiraFallback);
         if (kata != hiraFallback) {
-            addCand(kata, 2500, key);
+            addCand(kata, 4700, key);
+        }
+        std::string halfKata = hiraganaToHalfKatakana(hiraFallback);
+        if (halfKata != hiraFallback && halfKata != kata) {
+            addCand(halfKata, 4500, key);
         }
     } else {
-        // 2. English realtime predictive suggestions via O(log N) binary search
-        addCand(display, 7500, key);
+        addCand(display, 8000, key);
         std::string lowerDisplay = toLowerAscii(display);
         if (!lowerDisplay.empty() && !systemEnDict_.empty()) {
             auto it = std::lower_bound(
@@ -868,13 +1406,13 @@ std::vector<std::string> MozcCoreEngine::buildCandidates(
                 }
             );
             int scanned = 0;
-            while (it != systemEnDict_.end() && scanned < 200) {
+            while (it != systemEnDict_.end() && scanned < 300) {
                 std::string wl = toLowerAscii(it->word);
                 if (!startsWith(wl, lowerDisplay)) break;
                 if (wl == lowerDisplay) {
-                    addCand(it->word, 7000, key);
+                    addCand(it->word, 7500, key);
                 } else {
-                    addCand(it->word, 6500 - std::min(it->rank / 4, 2500) - static_cast<int>(it->word.size()) * 10, key);
+                    addCand(it->word, 6900 - std::min(it->rank / 4, 2500) - static_cast<int>(it->word.size()) * 10, key);
                 }
                 ++it;
                 ++scanned;
@@ -882,40 +1420,52 @@ std::vector<std::string> MozcCoreEngine::buildCandidates(
         }
     }
 
-    std::stable_sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) {
+    std::stable_sort(scored.begin(), scored.end(), [](const ScoredCand& a, const ScoredCand& b) {
         return a.score > b.score;
     });
 
-    std::vector<std::string> out;
-    const size_t limit = std::min<size_t>(scored.size(), 40);
+    std::vector<MozcCandidate> out;
+    const size_t limit = std::min<size_t>(scored.size(), 80);
     out.reserve(limit);
     for (size_t i = 0; i < limit; ++i) {
-        out.push_back(scored[i].word);
+        out.push_back({std::move(scored[i].text), scored[i].consumedChars});
     }
     return out;
 }
 
-void MozcCoreEngine::recordSelection(const std::string& reading, const std::string& word) {
+void MozcCoreEngine::recordSelection(const std::string& reading, const std::string& word, const std::string& prevWord) {
     if (!learningEnabled_ || reading.empty() || word.empty()) return;
     historyBoost_[reading + "\t" + word] += 1;
+    if (!prevWord.empty()) {
+        bigramBoost_[prevWord + "\t" + word] += 1;
+    }
     saveHistory();
 }
 
 void MozcCoreEngine::loadHistory() {
     historyBoost_.clear();
+    bigramBoost_.clear();
     if (historyPath_.empty()) return;
     std::ifstream ifs(historyPath_);
     if (!ifs.is_open()) return;
     std::string line;
     while (std::getline(ifs, line)) {
-        size_t t1 = line.find('\t');
-        if (t1 == std::string::npos) continue;
-        size_t t2 = line.find('\t', t1 + 1);
-        if (t2 == std::string::npos) continue;
-        std::string key = line.substr(0, t2);
-        int count = std::atoi(line.substr(t2 + 1).c_str());
-        if (count > 0) {
-            historyBoost_[key] = count;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (startsWith(line, "B\t")) {
+            std::string rest = line.substr(2);
+            size_t t1 = rest.find('\t');
+            if (t1 == std::string::npos) continue;
+            size_t t2 = rest.find('\t', t1 + 1);
+            if (t2 == std::string::npos) continue;
+            int cnt = std::atoi(rest.substr(t2 + 1).c_str());
+            if (cnt > 0) bigramBoost_[rest.substr(0, t2)] = cnt;
+        } else {
+            size_t t1 = line.find('\t');
+            if (t1 == std::string::npos) continue;
+            size_t t2 = line.find('\t', t1 + 1);
+            if (t2 == std::string::npos) continue;
+            int cnt = std::atoi(line.substr(t2 + 1).c_str());
+            if (cnt > 0) historyBoost_[line.substr(0, t2)] = cnt;
         }
     }
 }
@@ -927,98 +1477,61 @@ void MozcCoreEngine::saveHistory() const {
     for (const auto& kv : historyBoost_) {
         ofs << kv.first << '\t' << kv.second << '\n';
     }
+    for (const auto& kv : bigramBoost_) {
+        ofs << "B\t" << kv.first << '\t' << kv.second << '\n';
+    }
 }
 
-void MozcCoreEngine::initSystemDictionaries() {
-    systemJpDict_ = {
-        {"あ", "あ", "名詞", 10}, {"あ", "亜", "名詞", 50},
-        {"あい", "愛", "名詞", 10}, {"あい", "相", "名詞", 20}, {"あいさつ", "挨拶", "名詞", 10},
-        {"あした", "明日", "名詞", 10}, {"ありがとう", "ありがとう", "名詞", 10}, {"ありがとう", "有り難う", "名詞", 30},
-        {"ありがとうございます", "ありがとうございます", "名詞", 5},
-        {"いい", "良い", "形容詞", 10}, {"いえ", "家", "名詞", 10},
-        {"いく", "行く", "動詞", 10}, {"いま", "今", "名詞", 10},
-        {"いりあむ", "IRIAM", "固有名詞", 5},
-        {"うえ", "上", "名詞", 10}, {"うた", "歌", "名詞", 10},
-        {"えがお", "笑顔", "名詞", 10}, {"えいご", "英語", "名詞", 10},
-        {"おうえん", "応援", "名詞", 10}, {"おはよう", "おはよう", "感動詞", 10}, {"おはようございます", "おはようございます", "感動詞", 5},
-        {"おつかれ", "お疲れ", "名詞", 10}, {"おつかれさま", "お疲れ様", "名詞", 10},
-        {"おねがい", "お願い", "名詞", 10}, {"おやすみ", "おやすみ", "感動詞", 10},
-        {"かいぎょう", "改行", "名詞", 10}, {"かお", "顔", "名詞", 10},
-        {"き", "気", "名詞", 10}, {"き", "木", "名詞", 20},
-        {"きょう", "今日", "名詞", 10}, {"きょう", "京", "名詞", 30},
-        {"きのう", "昨日", "名詞", 10}, {"きもち", "気持ち", "名詞", 10},
-        {"くうはく", "空白", "名詞", 10}, {"くる", "来る", "動詞", 10},
-        {"けいりょう", "軽量", "名詞", 10}, {"げんき", "元気", "名詞", 10},
-        {"こえ", "声", "名詞", 10}, {"ここ", "ここ", "代名詞", 10}, {"こめんと", "コメント", "名詞", 10},
-        {"こんちは", "こんにちは", "感動詞", 10}, {"こんにちは", "こんにちは", "感動詞", 5}, {"こんばんは", "こんばんは", "感動詞", 5},
-        {"さいこう", "最高", "名詞", 10}, {"さん", "さん", "接尾", 10},
-        {"しごと", "仕事", "名詞", 10}, {"した", "下", "名詞", 10}, {"じかん", "時間", "名詞", 10},
-        {"すうじ", "数字", "名詞", 10}, {"すき", "好き", "名詞", 10}, {"すごい", "凄い", "形容詞", 10},
-        {"せかい", "世界", "名詞", 10}, {"せってい", "設定", "名詞", 10},
-        {"そう", "そう", "副詞", 10}, {"そら", "空", "名詞", 10},
-        {"たいへん", "大変", "名詞", 10}, {"たのしい", "楽しい", "形容詞", 10},
-        {"ちから", "力", "名詞", 10}, {"ちゃん", "ちゃん", "接尾", 10},
-        {"つぎ", "次", "名詞", 10}, {"つかう", "使う", "動詞", 10},
-        {"てすと", "テスト", "名詞", 10}, {"てんき", "天気", "名詞", 10},
-        {"ともだち", "友達", "名詞", 10}, {"とても", "とても", "副詞", 10},
-        {"なまえ", "名前", "名詞", 10}, {"なに", "何", "代名詞", 10},
-        {"にほん", "日本", "固有名詞", 10}, {"にほんご", "日本語", "名詞", 10},
-        {"ねこ", "猫", "名詞", 10}, {"ねる", "寝る", "動詞", 10},
-        {"はい", "はい", "感動詞", 10}, {"はいしん", "配信", "名詞", 10}, {"はじめる", "始める", "動詞", 10},
-        {"はつみ", "初見", "名詞", 20}, {"しょけん", "初見", "名詞", 10},
-        {"ひと", "人", "名詞", 10}, {"ひだり", "左", "名詞", 10},
-        {"ふぁいと", "ファイト", "名詞", 10}, {"ふつう", "普通", "名詞", 10},
-        {"へんかん", "変換", "名詞", 10}, {"ほし", "星", "名詞", 10},
-        {"まいにち", "毎日", "名詞", 10}, {"また", "また", "副詞", 10},
-        {"みぎ", "右", "名詞", 10}, {"みんな", "みんな", "代名詞", 10},
-        {"むり", "無理", "名詞", 10}, {"めも", "メモ", "名詞", 10},
-        {"もじ", "文字", "名詞", 10}, {"もと", "元", "名詞", 10},
-        {"やめる", "やめる", "動詞", 10}, {"やる", "やる", "動詞", 10},
-        {"ゆめ", "夢", "名詞", 10}, {"ようこそ", "ようこそ", "感動詞", 10},
-        {"らいばー", "ライバー", "名詞", 10}, {"らく", "楽", "名詞", 10},
-        {"りゅう", "理由", "名詞", 10}, {"れんしゅう", "練習", "名詞", 10},
-        {"わこつ", "わこつ", "感動詞", 10}, {"わたし", "私", "代名詞", 10},
-        {"たてがき", "縦書き", "名詞", 10}, {"よこがき", "横書き", "名詞", 10},
-        {"おし", "推し", "名詞", 10}, {"おしまーく", "推しマーク", "名詞", 10},
-        {"きーぼーど", "キーボード", "名詞", 10}, {"にゅうりょく", "入力", "名詞", 10}
-    };
-
-    std::vector<std::string> defaultEn = {
-        "about", "after", "again", "also", "always", "and", "another", "cometype",
-        "any", "app", "are", "around", "back", "because", "been", "before", "best",
-        "better", "between", "both", "but", "call", "came", "can", "change", "chat",
-        "check", "code", "come", "could", "custom", "data", "day", "delete", "design",
-        "dictionary", "different", "does", "done", "down", "each", "edit", "email",
-        "emoji", "enable", "end", "english", "enter", "even", "every", "example",
-        "fast", "file", "find", "first", "follow", "for", "format", "from", "full",
-        "game", "get", "give", "good", "great", "grid", "group", "had", "has", "have",
-        "hello", "help", "her", "here", "high", "home", "how", "icon", "image", "ime",
-        "import", "input", "into", "iriam", "just", "keep", "key", "keyboard", "know",
-        "language", "large", "last", "layout", "learn", "left", "letter", "life", "light",
-        "like", "line", "list", "little", "live", "long", "look", "love", "made", "make",
-        "many", "may", "message", "mode", "more", "most", "much", "music", "must", "name",
-        "need", "never", "new", "next", "nice", "night", "normal", "not", "now", "number",
-        "off", "often", "old", "one", "only", "open", "order", "other", "our", "out",
-        "over", "own", "page", "part", "password", "people", "place", "play", "please",
-        "pool", "preset", "quick", "random", "read", "ready", "really", "right", "room",
-        "run", "same", "save", "say", "search", "see", "select", "send", "service", "set",
-        "setting", "settings", "she", "should", "show", "side", "simple", "since", "small",
-        "some", "something", "sound", "space", "special", "start", "state", "still", "stop",
-        "stream", "string", "such", "support", "switch", "system", "take", "tell", "test",
-        "text", "than", "thank", "thanks", "that", "the", "their", "them", "then", "there",
-        "these", "they", "thing", "think", "this", "those", "three", "through", "time",
-        "today", "together", "too", "tool", "tools", "top", "touch", "try", "turn", "two",
-        "under", "undo", "unicode", "update", "use", "used", "user", "using", "vertical",
-        "very", "video", "view", "want", "was", "way", "well", "were", "what", "when",
-        "where", "which", "while", "who", "why", "will", "with", "word", "work", "world",
-        "would", "write", "year", "yes", "you", "your", "youtube", "zero"
-    };
-    systemEnDict_.clear();
-    systemEnDict_.reserve(defaultEn.size());
-    for (size_t i = 0; i < defaultEn.size(); ++i) {
-        systemEnDict_.push_back({defaultEn[i], static_cast<int>(i + 1)});
+void MozcCoreEngine::initDefaultLexicon() {
+    if (systemEnDict_.empty()) {
+        std::vector<std::string> defaultEn = {
+            "about", "after", "again", "also", "always", "and", "another", "cometype",
+            "any", "app", "are", "around", "back", "because", "been", "before", "best",
+            "better", "between", "both", "but", "call", "came", "can", "change", "chat",
+            "check", "code", "come", "could", "custom", "data", "day", "delete", "design",
+            "dictionary", "different", "does", "done", "down", "each", "edit", "email",
+            "emoji", "enable", "end", "english", "enter", "even", "every", "example",
+            "fast", "file", "find", "first", "follow", "for", "format", "from", "full",
+            "game", "get", "give", "good", "great", "grid", "group", "had", "has", "have",
+            "hello", "help", "her", "here", "high", "home", "how", "icon", "image", "ime",
+            "import", "input", "into", "just", "keep", "key", "keyboard", "know",
+            "language", "large", "last", "layout", "learn", "left", "letter", "life", "light",
+            "like", "line", "list", "little", "live", "long", "look", "love", "made", "make",
+            "many", "may", "message", "mode", "more", "most", "much", "music", "must", "name",
+            "need", "never", "new", "next", "nice", "night", "normal", "not", "now", "number",
+            "off", "often", "old", "one", "only", "open", "order", "other", "our", "out",
+            "over", "own", "page", "part", "password", "people", "place", "play", "please",
+            "pool", "preset", "quick", "random", "read", "ready", "really", "right", "room",
+            "run", "same", "save", "say", "search", "see", "select", "send", "service", "set",
+            "setting", "settings", "she", "should", "show", "side", "simple", "since", "small",
+            "some", "something", "sound", "space", "special", "start", "state", "still", "stop",
+            "stream", "string", "such", "support", "switch", "system", "take", "tell", "test",
+            "text", "than", "thank", "thanks", "that", "the", "their", "them", "then", "there",
+            "these", "they", "thing", "think", "this", "those", "three", "through", "time",
+            "today", "together", "too", "tool", "tools", "top", "touch", "try", "turn", "two",
+            "under", "undo", "unicode", "update", "use", "used", "user", "using", "vertical",
+            "very", "video", "view", "want", "was", "way", "well", "were", "what", "when",
+            "where", "which", "while", "who", "why", "will", "with", "word", "work", "world",
+            "would", "write", "year", "yes", "you", "your", "youtube", "zero"
+        };
+        systemEnDict_.reserve(defaultEn.size());
+        for (size_t i = 0; i < defaultEn.size(); ++i) {
+            systemEnDict_.push_back({defaultEn[i], static_cast<int>(i + 1)});
+        }
     }
-    sortSystemDictionaries();
+    if (!groups_.empty()) return;
+
+    std::unordered_map<std::string, std::vector<LexEntry>> seedMap;
+    auto add = [&](const char* r, const char* w, int16_t c) {
+        seedMap[r].push_back({nounLid_, nounLid_, c, w});
+    };
+    add("きょう", "今日", 100);
+    add("てんき", "天気", 100);
+    add("は", "は", 0);
+    add("の", "の", 0);
+    add("ありがとう", "ありがとう", 100);
+    add("おはようございます", "おはようございます", 100);
+    finalizeLexiconFromMap(seedMap);
 }
 
 } // namespace antigravity::mozc

@@ -89,7 +89,9 @@ class ImeDataRepository private constructor(context: Context) {
 
     private fun loadCombinedSystemDictionaries(backend: MozcBackend, tier: SudachiDictTier) {
         try {
-            val baseJp = appContext.assets.open("mozc_jp_dict.tsv").bufferedReader().use { it.readText() }
+            val lexZ = appContext.assets.open("mozc_lex.bin.z").use { it.readBytes() }
+            val connZ = appContext.assets.open("mozc_conn.bin.z").use { it.readBytes() }
+            val auxZ = appContext.assets.open("mozc_aux.bin.z").use { it.readBytes() }
             val enTsv = appContext.assets.open("mozc_en_dict.tsv").bufferedReader().use { it.readText() }
             val extraPaths = ArrayList<String>()
             if (tier == SudachiDictTier.FULL && sudachiFullFile.exists()) {
@@ -97,7 +99,7 @@ class ImeDataRepository private constructor(context: Context) {
             }
             extraPaths.addAll(extraDictManager.getEnabledDictPaths())
             loadedExtraDictSignature = extraPaths.joinToString("|")
-            backend.loadSystemDictionariesWithFiles(baseJp, enTsv, extraPaths)
+            backend.loadBinaryAssets(lexZ, connZ, auxZ, enTsv, extraPaths)
         } catch (_: Exception) {
             // Fallback to built-in lexicon if asset files are unavailable
         }

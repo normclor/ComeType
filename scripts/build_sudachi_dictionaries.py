@@ -16,12 +16,15 @@ import csv
 import gzip
 import io
 import os
+import struct
 import tempfile
 import urllib.request
 import zipfile
+import zlib
 from collections import defaultdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ASSETS_LEX_BIN = os.path.join(ROOT, "ime-normal", "app", "src", "main", "assets", "mozc_lex.bin.z")
 ASSETS_JP = os.path.join(ROOT, "ime-normal", "app", "src", "main", "assets", "mozc_jp_dict.tsv")
 DIST_FULL = os.path.join(ROOT, "dist", "ComeType-SudachiDict-Full.tsv.gz")
 
@@ -98,6 +101,25 @@ def iter_sudachi_zip(zip_path: str):
 
 def load_existing_jp(path: str) -> dict[tuple[str, str], int]:
     entries: dict[tuple[str, str], int] = {}
+    if os.path.exists(ASSETS_LEX_BIN) and not os.path.exists(path):
+        raw = zlib.decompress(open(ASSETS_LEX_BIN, "rb").read())
+        assert raw[:4] == b"MLEX"
+        num_groups, _ = struct.unpack_from("<II", raw, 4)
+        pos = 12
+        for _ in range(num_groups):
+            rlen, cnt = raw[pos], raw[pos + 1]
+            pos += 2
+            reading = raw[pos : pos + rlen].decode("utf-8")
+            pos += rlen
+            for _ in range(cnt):
+                _, _, cost, slen = struct.unpack_from("<HHhB", raw, pos)
+                pos += 7
+                surf = raw[pos : pos + slen].decode("utf-8")
+                pos += slen
+                key = (reading, surf)
+                if key not in entries or cost < entries[key]:
+                    entries[key] = cost
+        return entries
     if not os.path.exists(path):
         return entries
     with open(path, "r", encoding="utf-8") as f:

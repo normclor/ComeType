@@ -39,6 +39,7 @@ class TopToolbarView(
         fun onOpenSettings()
         fun onCandidateClicked(index: Int)
         fun onToggleCandidateExpand()
+        fun onDismissZeroQuery()
         fun onCycleProfile()
         fun onSelectProfile(profileId: String)
         fun onOpenClipboard()
@@ -69,6 +70,7 @@ class TopToolbarView(
     }
 
     private val expandBtn: TextView
+    private val closeCandBtn: TextView
     private val profilePickerContainer = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -149,8 +151,12 @@ class TopToolbarView(
 
         candidateScroll.addView(candidateStrip, LayoutParams(LayoutParams.WRAP_CONTENT, heightPx))
         expandBtn = makeToolBtn("▼") { callbacks.onToggleCandidateExpand() }
+        closeCandBtn = makeToolBtn("✕") { callbacks.onDismissZeroQuery() }.apply {
+            visibility = View.GONE
+        }
         candidateContainer.addView(candidateScroll)
-        candidateContainer.addView(expandBtn, LinearLayout.LayoutParams(dp(44), heightPx))
+        candidateContainer.addView(expandBtn, LinearLayout.LayoutParams(dp(40), heightPx))
+        candidateContainer.addView(closeCandBtn, LinearLayout.LayoutParams(dp(36), heightPx))
         addView(candidateContainer, LayoutParams(LayoutParams.MATCH_PARENT, heightPx))
 
         profilePickerScroll.addView(profilePickerStrip, LayoutParams(LayoutParams.WRAP_CONTENT, heightPx))
@@ -244,7 +250,13 @@ class TopToolbarView(
         btnUndo.setTextColor(if (enabled) activeColor else mutedColor)
     }
 
-    fun updateCandidates(candidates: List<String>, expanded: Boolean, darkBg: Boolean) {
+    fun updateCandidates(
+        candidates: List<String>,
+        expanded: Boolean,
+        darkBg: Boolean,
+        selectedIndex: Int = 0,
+        isZeroQuery: Boolean = false
+    ) {
         if (candidates.isEmpty()) {
             candidateContainer.visibility = View.GONE
             actionRow.visibility = View.VISIBLE
@@ -254,10 +266,13 @@ class TopToolbarView(
         actionRow.visibility = View.GONE
         candidateContainer.visibility = View.VISIBLE
         expandBtn.text = if (expanded) "▲" else "▼"
+        closeCandBtn.visibility = if (isZeroQuery) View.VISIBLE else View.GONE
 
         candidateStrip.removeAllViews()
         val textColor = if (darkBg) Color.WHITE else Color.rgb(20, 20, 24)
         val dividerColor = if (darkBg) Color.argb(80, 255, 255, 255) else Color.argb(60, 0, 0, 0)
+        closeCandBtn.setTextColor(textColor)
+        expandBtn.setTextColor(textColor)
 
         candidates.forEachIndexed { index, word ->
             val tv = TextView(context).apply {
@@ -270,7 +285,10 @@ class TopToolbarView(
                 setPadding(dp(12), 0, dp(12), 0)
                 isSoundEffectsEnabled = false
                 isHapticFeedbackEnabled = false
-                if (index == 0) setTypeface(null, Typeface.BOLD)
+                if (index == selectedIndex) {
+                    setTypeface(null, Typeface.BOLD)
+                    setBackgroundColor(if (darkBg) Color.argb(75, 59, 130, 246) else Color.argb(45, 37, 99, 235))
+                }
                 setOnTouchListener { _, event ->
                     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                         callbacks.onCandidateClicked(index)
@@ -288,6 +306,26 @@ class TopToolbarView(
             candidateStrip.addView(div, LinearLayout.LayoutParams(1, dp(20)))
         }
         candidateScroll.scrollTo(0, 0)
+    }
+
+    fun highlightCandidate(selectedIndex: Int, darkBg: Boolean) {
+        val hlColor = if (darkBg) Color.argb(75, 59, 130, 246) else Color.argb(45, 37, 99, 235)
+        var targetView: View? = null
+        var candIdx = 0
+        for (i in 0 until candidateStrip.childCount) {
+            val child = candidateStrip.getChildAt(i)
+            if (child is TextView) {
+                val selected = (candIdx == selectedIndex)
+                child.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                child.setBackgroundColor(if (selected) hlColor else Color.TRANSPARENT)
+                if (selected) targetView = child
+                candIdx++
+            }
+        }
+        targetView?.let { v ->
+            val scrollX = (v.left - dp(24)).coerceAtLeast(0)
+            candidateScroll.smoothScrollTo(scrollX, 0)
+        }
     }
 
     fun showClipboardBar(items: List<ClipboardItem>, expanded: Boolean, darkBg: Boolean) {

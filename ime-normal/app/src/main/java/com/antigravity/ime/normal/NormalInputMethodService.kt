@@ -66,6 +66,8 @@ class NormalInputMethodService : InputMethodService() {
     private var currentComposing: String = ""
     private var candidateIndex: Int = 0
     private var candidateExpanded: Boolean = false
+    private var spaceConverted: Boolean = false
+    private var isZeroQueryMode: Boolean = false
     private var clipboardExpanded: Boolean = false
     private var clipboardBarVisible: Boolean = false
     private var lastKey1Chosen: String? = null
@@ -284,6 +286,14 @@ class NormalInputMethodService : InputMethodService() {
                 refreshCandidateOverlay()
             }
 
+            override fun onDismissZeroQuery() {
+                isZeroQueryMode = false
+                currentCandidates = emptyList()
+                candidateExpanded = false
+                refreshCandidateBar()
+                refreshCandidateOverlay()
+            }
+
             override fun onCycleProfile() {
                 prefs.cycleNextProfile()
                 snap = prefs.snapshot()
@@ -407,6 +417,13 @@ class NormalInputMethodService : InputMethodService() {
             }
 
             override fun onDirectSymbol(symbol: String) {
+                if (currentComposing.isNotEmpty() && currentIsJapanese && (symbol == "、" || symbol == "。") && repository.isMozcInitialized) {
+                    isZeroQueryMode = false
+                    spaceConverted = false
+                    val state = repository.mozcBackend.inputText(symbol)
+                    applyMozcState(state)
+                    return
+                }
                 commitPendingComposing()
                 commitAndTrack(symbol)
             }
@@ -682,18 +699,29 @@ class NormalInputMethodService : InputMethodService() {
     private fun handleMozcChar(ch: Char) {
         if (activeFieldOverride == FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE || !repository.isMozcInitialized) {
             // Password field or Mozc still prewarming in background: commit directly with 0ms freeze
+            isZeroQueryMode = false
             commitAndTrack(ch.toString())
             return
         }
+        isZeroQueryMode = false
+        spaceConverted = false
         val state = repository.mozcBackend.inputChar(ch)
         applyMozcState(state)
     }
 
     private fun handleBackspace() {
         if (currentComposing.isNotEmpty()) {
+            spaceConverted = false
             val state = repository.mozcBackend.backspace()
             applyMozcState(state)
         } else {
+            if (isZeroQueryMode) {
+                isZeroQueryMode = false
+                currentCandidates = emptyList()
+                candidateExpanded = false
+                refreshCandidateBar()
+                refreshCandidateOverlay()
+            }
             currentInputConnection?.deleteSurroundingText(1, 0)
         }
     }
@@ -701,11 +729,25 @@ class NormalInputMethodService : InputMethodService() {
     private fun handleSpace() {
         if (currentComposing.isNotEmpty()) {
             if (currentCandidates.isNotEmpty()) {
-                candidateIndex = (candidateIndex + 1) % currentCandidates.size
+                if (!spaceConverted) {
+                    spaceConverted = true
+                    candidateIndex = 0
+                } else {
+                    candidateIndex = (candidateIndex + 1) % currentCandidates.size
+                }
                 val preview = currentCandidates[candidateIndex]
                 currentInputConnection?.setComposingText(preview, 1)
+                val darkBg = (snap?.backgroundType ?: BackgroundType.DARK) != BackgroundType.LIGHT
+                toolbarView?.highlightCandidate(candidateIndex, darkBg)
             }
             return
+        }
+        if (isZeroQueryMode) {
+            isZeroQueryMode = false
+            currentCandidates = emptyList()
+            candidateExpanded = false
+            refreshCandidateBar()
+            refreshCandidateOverlay()
         }
         val ws = (snap ?: prefs.snapshot()).resolvedWhitespace
         commitAndTrack(ws)
@@ -722,17 +764,17 @@ class NormalInputMethodService : InputMethodService() {
             )
         ) {
             EnterDecision.CommitComposingOnly -> {
-                val chosen = if (currentCandidates.isNotEmpty()) {
-                    repository.mozcBackend.commitCandidate(candidateIndex)
+                if (currentCandidates.isNotEmpty()) {
+                    commitCandidateAt(candidateIndex)
                 } else {
-                    repository.mozcBackend.commitRawComposing()
-                }
-                if (chosen.isNotEmpty()) {
-                    commitAndTrack(chosen)
-                    clearComposingUi(finishConnection = false)
-                } else {
-                    currentInputConnection?.setComposingText("", 1)
-                    clearComposingUi(finishConnection = true)
+                    val raw = repository.mozcBackend.commitRawComposing()
+                    if (raw.isNotEmpty()) {
+                        commitAndTrack(raw)
+                        clearComposingUi(finishConnection = false)
+                    } else {
+                        currentInputConnection?.setComposingText("", 1)
+                        clearComposingUi(finishConnection = true)
+                    }
                 }
             }
             is EnterDecision.PerformSearchAction -> {
@@ -745,10 +787,52 @@ class NormalInputMethodService : InputMethodService() {
     }
 
     private fun commitCandidateAt(index: Int) {
-        val chosen = repository.mozcBackend.commitCandidate(index)
-        if (chosen.isNotEmpty()) {
-            commitAndTrack(chosen)
-            clearComposingUi(finishConnection = false)
+        if (isZeroQueryMode && currentComposing.isEmpty()) {
+            val word = currentCandidates.getOrNull(index).orEmpty()
+            if (word.isNotEmpty()) {
+                commitAndTrack(word)
+                val nextZq = if (activeFieldOverride == FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE) {
+                    MozcCompositionState("", emptyList())
+                } else {
+                    repository.mozcBackend.getZeroQueryState(word)
+                }
+                if (nextZq.candidates.isNotEmpty()) {
+                    isZeroQueryMode = true
+                    currentCandidates = nextZq.candidates
+                    candidateIndex = 0
+                    candidateExpanded = false
+                    refreshCandidateBar()
+                    refreshCandidateOverlay()
+                } else {
+                    clearComposingUi(finishConnection = false)
+                }
+            }
+            return
+        }
+
+        val res = repository.mozcBackend.commitCandidateAndContinue(index)
+        if (res.committedText.isNotEmpty()) {
+            commitAndTrack(res.committedText)
+            if (!res.isZeroQuery && res.nextState.composingDisplay.isNotEmpty()) {
+                // Partial-clause commit: keep remaining composing active
+                isZeroQueryMode = false
+                spaceConverted = false
+                applyMozcState(res.nextState)
+            } else if (res.isZeroQuery &&
+                res.nextState.candidates.isNotEmpty() &&
+                activeFieldOverride != FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE
+            ) {
+                currentComposing = ""
+                currentCandidates = res.nextState.candidates
+                candidateIndex = 0
+                candidateExpanded = false
+                spaceConverted = false
+                isZeroQueryMode = true
+                refreshCandidateBar()
+                refreshCandidateOverlay()
+            } else {
+                clearComposingUi(finishConnection = false)
+            }
         } else {
             currentInputConnection?.setComposingText("", 1)
             clearComposingUi(finishConnection = true)
@@ -787,6 +871,8 @@ class NormalInputMethodService : InputMethodService() {
         currentCandidates = emptyList()
         candidateIndex = 0
         candidateExpanded = false
+        spaceConverted = false
+        isZeroQueryMode = false
         if (finishConnection) {
             currentInputConnection?.finishComposingText()
         }
@@ -808,7 +894,13 @@ class NormalInputMethodService : InputMethodService() {
         } else {
             currentCandidates
         }
-        toolbarView?.updateCandidates(visibleCands, candidateExpanded, darkBg)
+        toolbarView?.updateCandidates(
+            candidates = visibleCands,
+            expanded = candidateExpanded,
+            darkBg = darkBg,
+            selectedIndex = candidateIndex,
+            isZeroQuery = isZeroQueryMode
+        )
     }
 
     private fun refreshCandidateOverlay() {

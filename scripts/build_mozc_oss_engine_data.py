@@ -1,0 +1,478 @@
+#!/usr/bin/env python3
+"""
+Builds Google Mozc OSS binary engine assets for C₀meType (ime-normal):
+  - ime-normal/app/src/main/assets/mozc_conn.bin.z  (2672x2672 grammatical connection matrix)
+  - ime-normal/app/src/main/assets/mozc_lex.bin.z   (sorted Mozc OSS + curated Japanese lexicon)
+  - ime-normal/app/src/main/assets/mozc_aux.bin.z   (POS metadata, suffixes, reading corrections, single kanji, zero-query, collocations)
+
+All upstream data is sourced from google/mozc (BSD 3-Clause).
+"""
+
+from __future__ import annotations
+
+import collections
+import os
+import struct
+import tempfile
+import urllib.request
+import zlib
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ASSETS_DIR = os.path.join(ROOT, "ime-normal", "app", "src", "main", "assets")
+CACHE_DIR = os.path.join(tempfile.gettempdir(), "mozc_oss_cache")
+MOZC_BASE = "https://raw.githubusercontent.com/google/mozc/master/src/data"
+
+REQUIRED_FILES = [
+    "dictionary_oss/id.def",
+    "dictionary_oss/connection_single_column.txt",
+    "dictionary_oss/reading_correction.tsv",
+    "single_kanji/single_kanji.tsv",
+    "zero_query/zero_query.def",
+    "dictionary_manual/words.tsv",
+] + [f"dictionary_oss/dictionary{i:02d}.txt" for i in range(10)]
+
+
+def ensure_mozc_cache() -> None:
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    for rel in REQUIRED_FILES:
+        dest = os.path.join(CACHE_DIR, rel.replace("/", "_"))
+        if os.path.exists(dest) and os.path.getsize(dest) > 0:
+            continue
+        url = f"{MOZC_BASE}/{rel}"
+        print(f"Downloading {url} ...", flush=True)
+        req = urllib.request.Request(url, headers={"User-Agent": "ComeType-MozcBuilder/1.0"})
+        with urllib.request.urlopen(req, timeout=180) as r, open(dest, "wb") as f:
+            while True:
+                chunk = r.read(262144)
+                if not chunk:
+                    break
+                f.write(chunk)
+
+
+def encode_conn_q(v: int) -> int:
+    if v < 0:
+        v = 0
+    if v < 7680:
+        return min(239, (v + 16) // 32)
+    return min(255, 240 + (v - 7680 + 256) // 512)
+
+
+def build_conn_bin() -> tuple[bytes, int]:
+    conn_path = os.path.join(CACHE_DIR, "dictionary_oss_connection_single_column.txt")
+    with open(conn_path, "r", encoding="utf-8") as f:
+        n = int(f.readline().strip())
+        vals = [int(line.strip()) for line in f if line.strip()]
+    assert len(vals) == n * n, f"Expected {n*n} connection entries, got {len(vals)}"
+
+    rows = [tuple(vals[i * n : (i + 1) * n]) for i in range(n)]
+    urows: dict[tuple[int, ...], int] = {}
+    row_map: list[int] = []
+    for r in rows:
+        idx = urows.get(r)
+        if idx is None:
+            idx = len(urows)
+            urows[r] = idx
+        row_map.append(idx)
+    ur_list = [None] * len(urows)
+    for r, idx in urows.items():
+        ur_list[idx] = r
+
+    cols = [tuple(ur_list[ri][c] for ri in range(len(ur_list))) for c in range(n)]
+    ucols: dict[tuple[int, ...], int] = {}
+    col_map: list[int] = []
+    for c in cols:
+        idx = ucols.get(c)
+        if idx is None:
+            idx = len(ucols)
+            ucols[c] = idx
+        col_map.append(idx)
+    uc_list = [None] * len(ucols)
+    for c, idx in ucols.items():
+        uc_list[idx] = c
+
+    R, C = len(ur_list), len(uc_list)
+    buf = bytearray()
+    buf += b"MCON"
+    buf += struct.pack("<HHH", n, R, C)
+    buf += struct.pack(f"<{n}H", *row_map)
+    buf += struct.pack(f"<{n}H", *col_map)
+    # Exact BOS row (rid=0 -> lid) and EOS col (rid -> lid=0)
+    bos_row = [vals[0 * n + lid] for lid in range(n)]
+    eos_col = [vals[rid * n + 0] for rid in range(n)]
+    buf += struct.pack(f"<{n}h", *bos_row)
+    buf += struct.pack(f"<{n}h", *eos_col)
+
+    table = bytearray(R * C)
+    pos = 0
+    for ri in range(R):
+        for ci in range(C):
+            table[pos] = encode_conn_q(uc_list[ci][ri])
+            pos += 1
+    buf += table
+
+    z = zlib.compress(bytes(buf), 9)
+    out_path = os.path.join(ASSETS_DIR, "mozc_conn.bin.z")
+    with open(out_path, "wb") as f:
+        f.write(z)
+    print(f"Wrote {out_path}: {len(z):,} bytes (raw {len(buf):,}, {R}x{C})", flush=True)
+    return z, n
+
+
+def parse_id_def() -> tuple[set[int], set[int], int, int, int]:
+    id_path = os.path.join(CACHE_DIR, "dictionary_oss_id.def")
+    proper_ids: set[int] = set()
+    sahen_ids: set[int] = set()
+    noun_lid = 1851
+    proper_lid = 1920
+    symbol_lid = 1851
+    with open(id_path, "r", encoding="utf-8") as f:
+        for line in f:
+            parts = line.strip().split(" ", 1)
+            if len(parts) < 2:
+                continue
+            pid, desc = int(parts[0]), parts[1]
+            if desc.startswith("名詞,固有名詞"):
+                proper_ids.add(pid)
+            if desc.startswith("名詞,サ変接続"):
+                sahen_ids.add(pid)
+            if desc.startswith("名詞,一般,*,*,*,*,*"):
+                noun_lid = pid
+            elif desc.startswith("名詞,固有名詞,一般,*,*,*,*"):
+                proper_lid = pid
+            elif desc.startswith("記号,一般,*,*,*,*,*"):
+                symbol_lid = pid
+    return proper_ids, sahen_ids, noun_lid, proper_lid, symbol_lid
+
+
+def build_lex_bin(proper_ids: set[int], noun_lid: int, proper_lid: int) -> tuple[bytes, int, int]:
+    lex: dict[str, list[tuple[int, int, int, str]]] = collections.defaultdict(list)
+
+    for i in range(10):
+        dp = os.path.join(CACHE_DIR, f"dictionary_oss_dictionary{i:02d}.txt")
+        with open(dp, "r", encoding="utf-8") as f:
+            for line in f:
+                parts = line.rstrip("\r\n").split("\t")
+                if len(parts) < 5:
+                    continue
+                r, lid, rid, cost, surf = parts[0], int(parts[1]), int(parts[2]), int(parts[3]), parts[4]
+                if not r or not surf:
+                    continue
+                if len(r.encode("utf-8")) > 240 or len(surf.encode("utf-8")) > 240:
+                    continue
+                if lid in proper_ids:
+                    if cost <= 5400:
+                        lex[r].append((lid, rid, cost, surf))
+                else:
+                    if cost <= 7000:
+                        lex[r].append((lid, rid, cost, surf))
+
+    # Merge dictionary_manual/words.tsv
+    man_path = os.path.join(CACHE_DIR, "dictionary_manual_words.tsv")
+    if os.path.exists(man_path):
+        with open(man_path, "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("#") or not line.strip():
+                    continue
+                parts = line.rstrip("\r\n").split("\t")
+                if len(parts) < 3:
+                    continue
+                r, surf, pos = parts[0], parts[1], parts[2]
+                if not r or not surf or len(r.encode("utf-8")) > 240 or len(surf.encode("utf-8")) > 240:
+                    continue
+                lid = proper_lid if pos in ("固有名詞", "人名", "姓", "名", "組織", "地名") else noun_lid
+                lex[r].append((lid, lid, 3200, surf))
+
+    # Curated everyday / idiomatic / modern / streaming entries (with accurate POS IDs)
+    # POS IDs verified from id.def / dictionary00..09:
+    #   1851=名詞,一般  1920=名詞,固有名詞  12=副詞  2149=副詞(のち)
+    #   837=動詞,ラ五段 842=動詞,ラ五段連用 694=動詞,一段未然
+    curated: list[tuple[str, int, int, int, str]] = [
+        ("よろしくおねがいします", 1851, 1851, 220, "よろしくお願いします"),
+        ("よろしくおねがいします", 1851, 1851, 3400, "宜しくお願いします"),
+        ("よろしくおねがいいたします", 1851, 1851, 240, "よろしくお願いいたします"),
+        ("おねがいします", 1851, 240, 240, "お願いします"),
+        ("ありがとう", 1851, 1851, 260, "ありがとう"),
+        ("ありがとうございます", 1851, 1851, 200, "ありがとうございます"),
+        ("ありがとうございました", 1851, 1851, 220, "ありがとうございました"),
+        ("おはようございます", 1851, 1851, 200, "おはようございます"),
+        ("おつかれさま", 1851, 1851, 260, "お疲れ様"),
+        ("おつかれさまです", 1851, 1851, 210, "お疲れ様です"),
+        ("おつかれさまでした", 1851, 1851, 210, "お疲れ様でした"),
+        ("ごめんなさい", 1851, 1851, 250, "ごめんなさい"),
+        ("すみません", 1851, 1851, 250, "すみません"),
+        ("いってきます", 1851, 1851, 2400, "行ってきます"),
+        ("いってらっしゃい", 1851, 1851, 2400, "行ってらっしゃい"),
+        ("ただいま", 1851, 1851, 2800, "ただいま"),
+        ("おかえり", 1851, 1851, 2800, "おかえり"),
+        ("いただきます", 1851, 1851, 2500, "いただきます"),
+        ("ごちそうさま", 1851, 1851, 2500, "ごちそうさま"),
+        ("ごちそうさまでした", 1851, 1851, 2400, "ごちそうさまでした"),
+        ("ふる", 837, 837, 2600, "降る"),
+        ("ふる", 837, 837, 2750, "振る"),
+        ("しよう", 1851, 1851, 3100, "しよう"),
+        ("のち", 2149, 2149, 2400, "のち"),
+        ("はれのちくもり", 1851, 1851, 2600, "晴れのち曇り"),
+        ("くもりのちはれ", 1851, 1851, 2600, "曇りのち晴れ"),
+        ("はれのちあめ", 1851, 1851, 2600, "晴れのち雨"),
+        ("じーぼーど", proper_lid, proper_lid, 2400, "Gboard"),
+        ("すまほ", noun_lid, noun_lid, 2600, "スマホ"),
+        ("あんどろいど", proper_lid, proper_lid, 2400, "Android"),
+        ("ゆーちゅーぶ", proper_lid, proper_lid, 2200, "YouTube"),
+        ("ついったー", proper_lid, proper_lid, 2400, "Twitter"),
+        ("こめたいぷ", proper_lid, proper_lid, 2000, "C₀meType"),
+        ("らいばー", noun_lid, noun_lid, 2600, "ライバー"),
+        ("はいしん", noun_lid, noun_lid, 2600, "配信"),
+        ("しょけん", noun_lid, noun_lid, 2600, "初見"),
+        ("わこつ", noun_lid, noun_lid, 2600, "わこつ"),
+        ("おつかれ", noun_lid, noun_lid, 2700, "お疲れ"),
+        ("おし", noun_lid, noun_lid, 2700, "推し"),
+        ("おす", 837, 837, 3000, "推す"),
+        ("よそくへんかん", noun_lid, noun_lid, 2400, "予測変換"),
+        ("へんかん", noun_lid, noun_lid, 2400, "変換"),
+        ("にゅうりょく", noun_lid, noun_lid, 2400, "入力"),
+        ("きーぼーど", noun_lid, noun_lid, 2400, "キーボード"),
+        ("かおもじ", noun_lid, noun_lid, 2600, "顔文字"),
+        ("ていけいぶん", noun_lid, noun_lid, 2600, "定型文"),
+        ("すだっち", proper_lid, proper_lid, 2600, "SudachiDict"),
+        ("もずく", proper_lid, proper_lid, 2600, "Mozc"),
+        ("ねおろぐでぃー", proper_lid, proper_lid, 2800, "NEologd"),
+    ]
+    for r, lid, rid, cost, surf in curated:
+        lex[r].append((lid, rid, cost, surf))
+
+    sorted_readings = sorted(lex.keys(), key=lambda x: x.encode("utf-8"))
+    total_entries = 0
+    groups_data = bytearray()
+    num_groups = 0
+
+    for r in sorted_readings:
+        entries = sorted(lex[r], key=lambda x: x[2])
+        seen: set[tuple[int, int, str]] = set()
+        uniq: list[tuple[int, int, int, str]] = []
+        for lid, rid, cost, surf in entries:
+            k = (lid, rid, surf)
+            if k in seen:
+                continue
+            seen.add(k)
+            uniq.append((lid, rid, cost, surf))
+            if len(uniq) >= 16:
+                break
+        if not uniq:
+            continue
+        rb = r.encode("utf-8")
+        groups_data += struct.pack("<BB", len(rb), len(uniq))
+        groups_data += rb
+        for lid, rid, cost, surf in uniq:
+            sb = surf.encode("utf-8")
+            groups_data += struct.pack("<HHhB", lid, rid, max(-32768, min(32767, cost)), len(sb))
+            groups_data += sb
+        num_groups += 1
+        total_entries += len(uniq)
+
+    buf = bytearray()
+    buf += b"MLEX"
+    buf += struct.pack("<II", num_groups, total_entries)
+    buf += groups_data
+
+    z = zlib.compress(bytes(buf), 9)
+    out_path = os.path.join(ASSETS_DIR, "mozc_lex.bin.z")
+    with open(out_path, "wb") as f:
+        f.write(z)
+    print(f"Wrote {out_path}: {len(z):,} bytes (raw {len(buf):,}, {num_groups:,} readings, {total_entries:,} entries)", flush=True)
+    return z, num_groups, total_entries
+
+
+def build_aux_bin(sahen_ids: set[int], noun_lid: int, proper_lid: int, symbol_lid: int) -> bytes:
+    buf = bytearray()
+    buf += b"MAUX"
+    buf += struct.pack("<HHH", noun_lid, proper_lid, symbol_lid)
+
+    sorted_sahen = sorted(sahen_ids)
+    buf += struct.pack("<H", len(sorted_sahen))
+    if sorted_sahen:
+        buf += struct.pack(f"<{len(sorted_sahen)}H", *sorted_sahen)
+
+    # Productive verb/adjective suffixes (reading, lid, rid, cost, surface)
+    suffixes = [
+        ("ます", 240, 240, 2200, "ます"),
+        ("ました", 240, 240, 2300, "ました"),
+        ("ません", 240, 240, 2400, "ません"),
+        ("たい", 152, 152, 2200, "たい"),
+        ("ない", 2425, 2425, 2300, "ない"),
+        ("ている", 837, 837, 2300, "ている"),
+        ("ていた", 837, 837, 2400, "ていた"),
+        ("てみる", 837, 837, 2500, "てみる"),
+        ("てみる", 837, 837, 2600, "て見る"),
+        ("てください", 1851, 1851, 2200, "てください"),
+        ("てください", 1851, 1851, 2500, "て下さい"),
+        ("ちゃう", 837, 837, 2600, "ちゃう"),
+    ]
+    buf += struct.pack("<H", len(suffixes))
+    for r, lid, rid, cost, surf in suffixes:
+        rb, sb = r.encode("utf-8"), surf.encode("utf-8")
+        buf += struct.pack("<B", len(rb)) + rb + struct.pack("<HHhB", lid, rid, cost, len(sb)) + sb
+
+    # Reading corrections (from Mozc reading_correction.tsv + common typos)
+    rc_list: list[tuple[str, str, str]] = []
+    rc_seen: set[tuple[str, str]] = set()
+    rc_path = os.path.join(CACHE_DIR, "dictionary_oss_reading_correction.tsv")
+    with open(rc_path, "r", encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("#") or not line.strip():
+                continue
+            parts = line.rstrip("\r\n").split("\t")
+            if len(parts) < 3:
+                continue
+            w, err_r, cor_r = parts[0].strip(), parts[1].strip(), parts[2].strip()
+            if not w or not err_r or not cor_r:
+                continue
+            if len(err_r.encode("utf-8")) > 120 or len(cor_r.encode("utf-8")) > 120 or len(w.encode("utf-8")) > 120:
+                continue
+            if (err_r, w) not in rc_seen:
+                rc_seen.add((err_r, w))
+                rc_list.append((err_r, cor_r, w))
+    extra_rc = [
+        ("ふいんき", "ふんいき", "雰囲気"),
+        ("しゅみれーしょん", "しみゅれーしょん", "シミュレーション"),
+        ("たいく", "たいいく", "体育"),
+        ("いちよう", "いちおう", "一応"),
+        ("ぜんいん", "ぜんいん", "全員"),
+        ("きょうじゅ", "きょうじゅ", "教授"),
+    ]
+    for err_r, cor_r, w in extra_rc:
+        if (err_r, w) not in rc_seen:
+            rc_seen.add((err_r, w))
+            rc_list.append((err_r, cor_r, w))
+
+    buf += struct.pack("<H", len(rc_list))
+    for err_r, cor_r, w in rc_list:
+        eb, cb, wb = err_r.encode("utf-8"), cor_r.encode("utf-8"), w.encode("utf-8")
+        buf += struct.pack("<B", len(eb)) + eb + struct.pack("<B", len(cb)) + cb + struct.pack("<B", len(wb)) + wb
+
+    # Single kanji (from Mozc single_kanji.tsv)
+    sk_list: list[tuple[str, str]] = []
+    sk_path = os.path.join(CACHE_DIR, "single_kanji_single_kanji.tsv")
+    with open(sk_path, "r", encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("#") or not line.strip():
+                continue
+            parts = line.rstrip("\r\n").split("\t")
+            if len(parts) < 2:
+                continue
+            r, kanjis = parts[0].strip(), parts[1].strip()
+            if not r or not kanjis or len(r.encode("utf-8")) > 60:
+                continue
+            # Keep top 20 kanji per reading for clean UX
+            kanjis = kanjis[:20]
+            sk_list.append((r, kanjis))
+
+    buf += struct.pack("<H", len(sk_list))
+    for r, kanjis in sk_list:
+        rb, kb = r.encode("utf-8"), kanjis.encode("utf-8")
+        buf += struct.pack("<B", len(rb)) + rb + struct.pack("<H", len(kb)) + kb
+
+    # Zero-query next-word predictions (from Mozc zero_query.def + curated Japanese transitions)
+    zq_map: dict[str, list[str]] = collections.defaultdict(list)
+    zq_path = os.path.join(CACHE_DIR, "zero_query_zero_query.def")
+    if os.path.exists(zq_path):
+        with open(zq_path, "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("#") or not line.strip():
+                    continue
+                parts = line.rstrip("\r\n").split("\t")
+                if len(parts) >= 2:
+                    k = parts[0].strip()
+                    vals = [v.strip() for v in parts[1].split(",") if v.strip()]
+                    for v in vals:
+                        if v not in zq_map[k] and len(zq_map[k]) < 12:
+                            zq_map[k].append(v)
+
+    curated_zq = {
+        "今日": ["は", "の", "も", "から", "まで", "ですね"],
+        "明日": ["は", "の", "も", "から", "まで"],
+        "昨日": ["は", "の", "も"],
+        "天気": ["は", "が", "予報", "ですね", "いい"],
+        "天気予報": ["は", "によると", "を", "見る"],
+        "私": ["は", "の", "も", "が"],
+        "僕": ["は", "の", "も", "が"],
+        "これ": ["は", "を", "が", "から", "で"],
+        "それ": ["は", "を", "が", "で", "なら"],
+        "あれ": ["は", "を", "が"],
+        "ここ": ["は", "に", "で", "から", "まで"],
+        "何": ["が", "を", "に", "で", "ですか"],
+        "時間": ["が", "を", "に", "がある", "がない"],
+        "ご飯": ["を", "が", "を食べる", "を食べたい"],
+        "仕事": ["が", "を", "中", "お疲れ様です"],
+        "学校": ["に", "へ", "から", "で"],
+        "電車": ["が", "で", "に", "の"],
+        "よろしく": ["お願いします", "お願いいたします"],
+        "お願い": ["します", "いたします"],
+        "ありがとう": ["ございます", "ございました"],
+        "お疲れ": ["様です", "様でした", "様"],
+        "おはよう": ["ございます"],
+        "こんにちは": ["！", "〜"],
+        "。": ["お疲れ様です", "ありがとうございます", "よろしくお願いします", "了解です", "はい"],
+        "、": ["よろしくお願いします", "ありがとうございます"],
+    }
+    for k, vals in curated_zq.items():
+        merged = list(vals)
+        for existing in zq_map.get(k, []):
+            if existing not in merged:
+                merged.append(existing)
+        zq_map[k] = merged[:12]
+
+    zq_items = [(k, v) for k, v in zq_map.items() if k and v and len(k.encode("utf-8")) <= 64]
+    buf += struct.pack("<H", len(zq_items))
+    for k, vals in zq_items:
+        kb = k.encode("utf-8")
+        valid_vals = [v.encode("utf-8") for v in vals if 0 < len(v.encode("utf-8")) <= 64][:12]
+        buf += struct.pack("<B", len(kb)) + kb + struct.pack("<B", len(valid_vals))
+        for vb in valid_vals:
+            buf += struct.pack("<B", len(vb)) + vb
+
+    # Curated collocation bonuses (prev_surface, next_surface, bonus_cost_reduction)
+    collocations = [
+        ("雨が", "降る", 1800),
+        ("雨", "降る", 1200),
+        ("ゲーム", "しよう", 1800),
+        ("を", "しよう", 1200),
+        ("晴れ", "のち", 1600),
+        ("のち", "曇り", 1600),
+        ("晴れ", "曇り", 1200),
+        ("橋", "渡", 1500),
+        ("箸", "食べ", 1500),
+        ("飯", "食べ", 1200),
+        ("映画", "見", 1200),
+        ("電車", "遅れ", 1400),
+        ("調子", "悪い", 1200),
+        ("天気", "いい", 1200),
+        ("天気", "良い", 1000),
+        ("確認", "してください", 1400),
+        ("遊び", "行く", 1200),
+        ("帰", "たい", 1000),
+        ("食べ", "たい", 1000),
+    ]
+    buf += struct.pack("<H", len(collocations))
+    for p_s, n_s, bonus in collocations:
+        pb, nb = p_s.encode("utf-8"), n_s.encode("utf-8")
+        buf += struct.pack("<B", len(pb)) + pb + struct.pack("<B", len(nb)) + nb + struct.pack("<h", bonus)
+
+    z = zlib.compress(bytes(buf), 9)
+    out_path = os.path.join(ASSETS_DIR, "mozc_aux.bin.z")
+    with open(out_path, "wb") as f:
+        f.write(z)
+    print(f"Wrote {out_path}: {len(z):,} bytes (raw {len(buf):,}, rc={len(rc_list)}, sk={len(sk_list)}, zq={len(zq_items)})", flush=True)
+    return z
+
+
+def main() -> None:
+    os.makedirs(ASSETS_DIR, exist_ok=True)
+    ensure_mozc_cache()
+    proper_ids, sahen_ids, noun_lid, proper_lid, symbol_lid = parse_id_def()
+    build_conn_bin()
+    build_lex_bin(proper_ids, noun_lid, proper_lid)
+    build_aux_bin(sahen_ids, noun_lid, proper_lid, symbol_lid)
+
+
+if __name__ == "__main__":
+    main()
