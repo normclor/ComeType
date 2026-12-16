@@ -8,11 +8,13 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlin.math.abs
 import com.antigravity.ime.normal.core.ClipboardItem
 import com.antigravity.ime.normal.core.ImeMode
 import com.antigravity.ime.normal.core.Key1Mode
@@ -59,9 +61,47 @@ class TopToolbarView(
         visibility = View.GONE
     }
 
-    private val candidateScroll = HorizontalScrollView(context).apply {
-        isHorizontalScrollBarEnabled = false
-        layoutParams = LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+    private var isCandidateExpanded: Boolean = false
+
+    private val candidateScroll = object : HorizontalScrollView(context) {
+        private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        private var downX = 0f
+        private var downY = 0f
+        private var expandTriggered = false
+
+        init {
+            isHorizontalScrollBarEnabled = true
+            isScrollbarFadingEnabled = true
+            scrollBarSize = dp(2)
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+        }
+
+        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.x
+                    downY = ev.y
+                    expandTriggered = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!expandTriggered && !isCandidateExpanded) {
+                        val dx = abs(ev.x - downX)
+                        val dy = ev.y - downY
+                        if (dy > touchSlop * 2f && dy > dx * 1.5f) {
+                            expandTriggered = true
+                            callbacks.onToggleCandidateExpand()
+                            val cancelEv = MotionEvent.obtain(ev)
+                            cancelEv.action = MotionEvent.ACTION_CANCEL
+                            super.dispatchTouchEvent(cancelEv)
+                            cancelEv.recycle()
+                            return true
+                        }
+                    }
+                }
+            }
+            return super.dispatchTouchEvent(ev)
+        }
     }
 
     private val candidateStrip = LinearLayout(context).apply {
@@ -263,6 +303,7 @@ class TopToolbarView(
             candidateStrip.removeAllViews()
             return
         }
+        isCandidateExpanded = expanded
         actionRow.visibility = View.GONE
         candidateContainer.visibility = View.VISIBLE
         expandBtn.text = if (expanded) "▲" else "▼"
@@ -280,22 +321,19 @@ class TopToolbarView(
                 textSize = 14f
                 setTextColor(textColor)
                 gravity = Gravity.CENTER
+                minWidth = dp(44)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 setPadding(dp(12), 0, dp(12), 0)
                 isSoundEffectsEnabled = false
                 isHapticFeedbackEnabled = false
+                isClickable = true
                 if (index == selectedIndex) {
                     setTypeface(null, Typeface.BOLD)
                     setBackgroundColor(if (darkBg) Color.argb(75, 59, 130, 246) else Color.argb(45, 37, 99, 235))
                 }
-                setOnTouchListener { _, event ->
-                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                        callbacks.onCandidateClicked(index)
-                        true
-                    } else {
-                        event.actionMasked == MotionEvent.ACTION_UP
-                    }
+                setOnClickListener {
+                    callbacks.onCandidateClicked(index)
                 }
             }
             candidateStrip.addView(tv, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
@@ -356,8 +394,6 @@ class TopToolbarView(
         for (item in items) {
             val singleLine = item.text.replace('\n', ' ').replace('\r', ' ')
             val label = if (item.pinned) "📌 $singleLine" else singleLine
-            var longPressed = false
-            var longPressRunnable: Runnable? = null
             val tv = TextView(context).apply {
                 text = label
                 textSize = 13f
@@ -369,31 +405,15 @@ class TopToolbarView(
                 setPadding(dp(10), 0, dp(10), 0)
                 isSoundEffectsEnabled = false
                 isHapticFeedbackEnabled = false
+                isClickable = true
+                isLongClickable = true
                 if (item.pinned) setTypeface(null, Typeface.BOLD)
-                longPressRunnable = Runnable {
-                    longPressed = true
-                    callbacks.onClipboardTogglePin(item.id)
+                setOnClickListener {
+                    callbacks.onClipboardPaste(item.text)
                 }
-                setOnTouchListener { _, event ->
-                    when (event.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> {
-                            longPressed = false
-                            longPressRunnable?.let { postDelayed(it, 380L) }
-                            true
-                        }
-                        MotionEvent.ACTION_UP -> {
-                            longPressRunnable?.let { removeCallbacks(it) }
-                            if (!longPressed) {
-                                callbacks.onClipboardPaste(item.text)
-                            }
-                            true
-                        }
-                        MotionEvent.ACTION_CANCEL -> {
-                            longPressRunnable?.let { removeCallbacks(it) }
-                            true
-                        }
-                        else -> false
-                    }
+                setOnLongClickListener {
+                    callbacks.onClipboardTogglePin(item.id)
+                    true
                 }
             }
             clipboardStrip.addView(tv, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
@@ -470,16 +490,12 @@ class TopToolbarView(
                 setPadding(dp(12), 0, dp(12), 0)
                 isSoundEffectsEnabled = false
                 isHapticFeedbackEnabled = false
+                isClickable = true
                 if (isActive) setTypeface(null, Typeface.BOLD)
-                setOnTouchListener { _, event ->
-                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                        profilePickerContainer.visibility = View.GONE
-                        actionRow.visibility = View.VISIBLE
-                        callbacks.onSelectProfile(id)
-                        true
-                    } else {
-                        event.actionMasked == MotionEvent.ACTION_UP
-                    }
+                setOnClickListener {
+                    profilePickerContainer.visibility = View.GONE
+                    actionRow.visibility = View.VISIBLE
+                    callbacks.onSelectProfile(id)
                 }
             }
             profilePickerStrip.addView(tv, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))

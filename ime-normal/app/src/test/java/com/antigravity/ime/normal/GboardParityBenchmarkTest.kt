@@ -137,6 +137,7 @@ class GboardParityBenchmarkTest {
 
         // Dynamic date/time & half-width katakana & single kanji
         val kyouCands = typeRomaji(backend, "kyou").candidates
+        assertTrue("Expected >= 35 Japanese candidates for 'kyou', got ${kyouCands.size}", kyouCands.size >= 35)
         assertTrue(kyouCands.any { it.contains("月") && it.contains("日") })
         assertTrue(kyouCands.contains("キョウ"))
         assertTrue(kyouCands.contains("ｷｮｳ"))
@@ -288,6 +289,9 @@ class GboardParityBenchmarkTest {
 
         val fithub = typeText(backend, "fithub").candidates
         assertTrue("Expected 'GitHub' for 1st-char QWERTY typo 'fithub' in $fithub", fithub.take(5).contains("GitHub"))
+
+        val pro = typeText(backend, "pro").candidates
+        assertTrue("Expected >= 40 English candidates for 'pro', got ${pro.size}", pro.size >= 40)
 
         val elapsedMs = (System.nanoTime() - t0) / 1_000_000.0
         println("English 38k+ prefix/casing/fuzzy suite (16 queries) completed in ${"%.1f".format(elapsedMs)} ms")

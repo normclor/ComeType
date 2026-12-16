@@ -1157,7 +1157,7 @@ class JvmMozcBackend : MozcBackend {
 
             var vit: ViterbiResult? = null
             if (key.length >= 2) {
-                vit = runViterbiNBest(key, 8)
+                vit = runViterbiNBest(key, 12)
                 val baseV = if (hasExactMatch) 7600 else 8600
                 vit.nBest.forEachIndexed { i, w -> add(w, baseV - i * 160, key) }
                 if (vit.firstClauseSurface.isNotEmpty() && vit.firstClauseChars in 1 until key.length) {
@@ -1190,7 +1190,7 @@ class JvmMozcBackend : MozcBackend {
                         }
                     }
                     phits.sortByDescending { it.score }
-                    for (h in phits.take(20)) add(h.surface, h.score, h.reading)
+                    for (h in phits.take(32)) add(h.surface, h.score, h.reading)
                 }
             }
 
@@ -1233,7 +1233,7 @@ class JvmMozcBackend : MozcBackend {
                     }
                 }
                 mpreds.sortByDescending { it.score }
-                for (m in mpreds.take(12)) add(convPrefixes[m.prefixIdx] + lexEntries[m.entryIdx].surface, m.score, key)
+                for (m in mpreds.take(18)) add(convPrefixes[m.prefixIdx] + lexEntries[m.entryIdx].surface, m.score, key)
             }
 
             if (key.length >= 2 && suffixes.isNotEmpty() && groups.isNotEmpty()) {
@@ -1295,7 +1295,7 @@ class JvmMozcBackend : MozcBackend {
 
             if (key.length <= 4) {
                 singleKanji[key]?.let { ks ->
-                    ks.take(12).forEachIndexed { idx, ch ->
+                    ks.take(20).forEachIndexed { idx, ch ->
                         add(ch.toString(), 3400 - idx * 30, key)
                     }
                 }
@@ -1337,7 +1337,7 @@ class JvmMozcBackend : MozcBackend {
                         }
                     }
                     prefixHits.sortByDescending { it.score }
-                    for (h in prefixHits.take(30)) {
+                    for (h in prefixHits.take(60)) {
                         val e = systemEn[h.idx]
                         add(applyEnglishCasing(e.word, display), h.score, key)
                     }
@@ -1377,7 +1377,7 @@ class JvmMozcBackend : MozcBackend {
                         }
                     }
                     fuzzyHits.sortByDescending { it.score }
-                    for (h in fuzzyHits.take(10)) {
+                    for (h in fuzzyHits.take(16)) {
                         val e = systemEn[h.idx]
                         add(applyEnglishCasing(e.word, display), h.score, key)
                     }
@@ -1385,7 +1385,7 @@ class JvmMozcBackend : MozcBackend {
             }
         }
 
-        val sorted = scored.sortedByDescending { it.score }.take(80)
+        val sorted = scored.sortedByDescending { it.score }.take(120)
         lastCandidatesInternal = sorted.map { CandInternal(it.text, it.consumedChars) }
         return MozcCompositionState(display, sorted.map { it.text })
     }

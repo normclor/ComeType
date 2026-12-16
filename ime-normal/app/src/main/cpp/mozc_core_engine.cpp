@@ -1306,7 +1306,7 @@ std::vector<MozcCandidate> MozcCoreEngine::buildCandidates(
         // 5. Viterbi + Backward A* N-Best Multi-Clause Conversion (>= 2 chars)
         ViterbiResult vit;
         if (nChars >= 2) {
-            vit = runViterbiNBest(key, 8);
+            vit = runViterbiNBest(key, 12);
             int baseV = hasExactMatch ? 7600 : 8600;
             for (size_t i = 0; i < vit.nBest.size(); ++i) {
                 addCand(vit.nBest[i], baseV - static_cast<int>(i) * 160, key);
@@ -1349,7 +1349,7 @@ std::vector<MozcCandidate> MozcCoreEngine::buildCandidates(
                 std::sort(phits.begin(), phits.end(), [](const PrefixHit& a, const PrefixHit& b) {
                     return a.score > b.score;
                 });
-                const size_t cap = std::min<size_t>(phits.size(), 20);
+                const size_t cap = std::min<size_t>(phits.size(), 32);
                 for (size_t i = 0; i < cap; ++i) {
                     addCand(phits[i].surface, phits[i].score, phits[i].reading);
                 }
@@ -1411,7 +1411,7 @@ std::vector<MozcCandidate> MozcCoreEngine::buildCandidates(
             std::sort(mpreds.begin(), mpreds.end(), [](const MultiPred& a, const MultiPred& b) {
                 return a.score > b.score;
             });
-            const size_t mcap = std::min<size_t>(mpreds.size(), 12);
+            const size_t mcap = std::min<size_t>(mpreds.size(), 18);
             for (size_t i = 0; i < mcap; ++i) {
                 addCand(convPrefixes[mpreds[i].prefixIdx] + lexEntries_[mpreds[i].entryIdx].surface, mpreds[i].score, key);
             }
@@ -1507,7 +1507,7 @@ std::vector<MozcCandidate> MozcCoreEngine::buildCandidates(
             auto skit = singleKanji_.find(key);
             if (skit != singleKanji_.end()) {
                 auto skOff = utf8CharOffsets(skit->second);
-                for (size_t i = 0; i + 1 < skOff.size() && i < 12; ++i) {
+                for (size_t i = 0; i + 1 < skOff.size() && i < 20; ++i) {
                     std::string ch = skit->second.substr(skOff[i], skOff[i + 1] - skOff[i]);
                     addCand(ch, 3400 - static_cast<int>(i) * 30, key);
                 }
@@ -1558,7 +1558,7 @@ std::vector<MozcCandidate> MozcCoreEngine::buildCandidates(
                 std::sort(prefixHits.begin(), prefixHits.end(), [](const EnHit& a, const EnHit& b) {
                     return a.score > b.score;
                 });
-                const size_t pcap = std::min<size_t>(prefixHits.size(), 30);
+                const size_t pcap = std::min<size_t>(prefixHits.size(), 60);
                 for (size_t i = 0; i < pcap; ++i) {
                     const EnDictEntry& e = systemEnDict_[prefixHits[i].idx];
                     addCand(applyEnglishCasing(e.word, display), prefixHits[i].score, key);
@@ -1609,7 +1609,7 @@ std::vector<MozcCandidate> MozcCoreEngine::buildCandidates(
                 std::sort(fuzzyHits.begin(), fuzzyHits.end(), [](const EnHit& a, const EnHit& b) {
                     return a.score > b.score;
                 });
-                const size_t fcap = std::min<size_t>(fuzzyHits.size(), 10);
+                const size_t fcap = std::min<size_t>(fuzzyHits.size(), 16);
                 for (size_t i = 0; i < fcap; ++i) {
                     const EnDictEntry& e = systemEnDict_[fuzzyHits[i].idx];
                     addCand(applyEnglishCasing(e.word, display), fuzzyHits[i].score, key);
@@ -1623,7 +1623,7 @@ std::vector<MozcCandidate> MozcCoreEngine::buildCandidates(
     });
 
     std::vector<MozcCandidate> out;
-    const size_t limit = std::min<size_t>(scored.size(), 80);
+    const size_t limit = std::min<size_t>(scored.size(), 120);
     out.reserve(limit);
     for (size_t i = 0; i < limit; ++i) {
         out.push_back({std::move(scored[i].text), scored[i].consumedChars});

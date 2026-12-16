@@ -961,18 +961,18 @@ class NormalInputMethodService : InputMethodService() {
                     textSize = 13f
                     setTextColor(textColor)
                     maxLines = 2
+                    isSoundEffectsEnabled = false
+                    isHapticFeedbackEnabled = false
+                    isClickable = true
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    setOnTouchListener { _, ev ->
-                        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-                            commitPendingComposing()
-                            commitAndTrack(item.text)
-                            clipboardBarVisible = false
-                            clipboardExpanded = false
-                            toolbarView?.hideClipboardBar()
-                            refreshCandidateOverlay()
-                            applyAllUiState()
-                            true
-                        } else ev.actionMasked == MotionEvent.ACTION_UP
+                    setOnClickListener {
+                        commitPendingComposing()
+                        commitAndTrack(item.text)
+                        clipboardBarVisible = false
+                        clipboardExpanded = false
+                        toolbarView?.hideClipboardBar()
+                        refreshCandidateOverlay()
+                        applyAllUiState()
                     }
                 }
                 val pinBtn = TextView(this).apply {
@@ -1035,27 +1035,59 @@ class NormalInputMethodService : InputMethodService() {
             return
         }
         overlay.setBackgroundColor(if (darkBg) Color.rgb(24, 24, 30) else Color.rgb(238, 240, 245))
+        val containerCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(4), dp(6), dp(8))
+        }
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(2), dp(4), dp(6))
+        }
+        val countTv = TextView(this).apply {
+            text = "変換候補 (${currentCandidates.size}件)"
+            textSize = 12f
+            setTextColor(textColor)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val closeOverlayBtn = TextView(this).apply {
+            text = "▲ 閉じる"
+            textSize = 12f
+            setTextColor(textColor)
+            setBackgroundColor(cardBg)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            isSoundEffectsEnabled = false
+            isHapticFeedbackEnabled = false
+            isClickable = true
+            setOnClickListener {
+                candidateExpanded = false
+                refreshCandidateBar()
+                refreshCandidateOverlay()
+            }
+        }
+        headerRow.addView(countTv)
+        headerRow.addView(closeOverlayBtn)
+        containerCol.addView(headerRow)
+
         val grid = GridLayout(this).apply {
             columnCount = 3
-            setPadding(dp(6), dp(6), dp(6), dp(6))
         }
+        val selectedBg = if (darkBg) Color.argb(95, 59, 130, 246) else Color.argb(60, 37, 99, 235)
         currentCandidates.forEachIndexed { idx, cand ->
+            val selected = (idx == candidateIndex)
             val tv = TextView(this).apply {
                 text = cand
                 textSize = 14f
                 setTextColor(textColor)
                 gravity = Gravity.CENTER
                 setPadding(dp(8), dp(10), dp(8), dp(10))
-                setBackgroundColor(if (darkBg) Color.rgb(44, 44, 54) else Color.WHITE)
+                setBackgroundColor(if (selected) selectedBg else cardBg)
+                if (selected) setTypeface(null, android.graphics.Typeface.BOLD)
                 isSoundEffectsEnabled = false
                 isHapticFeedbackEnabled = false
-                setOnTouchListener { _, event ->
-                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                        commitCandidateAt(idx)
-                        true
-                    } else {
-                        event.actionMasked == MotionEvent.ACTION_UP
-                    }
+                isClickable = true
+                setOnClickListener {
+                    commitCandidateAt(idx)
                 }
             }
             val lp = GridLayout.LayoutParams().apply {
@@ -1066,9 +1098,11 @@ class NormalInputMethodService : InputMethodService() {
             }
             grid.addView(tv, lp)
         }
+        containerCol.addView(grid, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         overlay.removeAllViews()
-        overlay.addView(grid, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        overlay.addView(containerCol, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         overlay.visibility = View.VISIBLE
+        overlay.scrollTo(0, 0)
     }
 
     private fun commitAndTrack(text: String) {
