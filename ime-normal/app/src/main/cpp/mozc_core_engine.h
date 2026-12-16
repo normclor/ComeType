@@ -65,7 +65,7 @@ public:
 
     void clearHistory();
 
-    static constexpr size_t MAX_SYSTEM_JP_ENTRIES = 600000;
+    static constexpr size_t MAX_SYSTEM_JP_ENTRIES = 1200000;
 
     void reloadUserDictionary(const std::vector<DictEntry>& entries);
     void loadSystemDictionaries(const std::string& jpTsv, const std::string& enTsv);

@@ -568,4 +568,99 @@ class NormalImeCoreTest {
             st.candidates.contains("ありがとう")
         )
     }
+
+    @Test
+    fun extraDictManagerSupportsExtendedFormatsCharsetsAndArchives() {
+        // 1. Mozc OSS 5-col TSV
+        val (fmtMozc, mozc) = ExtraDictManager.parseLineToTsv("とうきょう\t1851\t1851\t2100\t東京")
+        assertEquals("Mozc OSS", fmtMozc)
+        assertEquals(Triple("とうきょう", "東京", 2100), mozc.single())
+
+        // 2. SudachiDict 18-col CSV (with quoted comma)
+        val sudachiLine = "\"令和,記念\",1285,1285,3500,令和記念,名詞,固有名詞,一般,*,*,*,レイワキネン,令和記念,*,A,*,*,*"
+        val (fmtSudachi, sudachi) = ExtraDictManager.parseLineToTsv(sudachiLine)
+        assertEquals("SudachiDict CSV", fmtSudachi)
+        assertEquals("れいわきねん", sudachi[0].first)
+        assertEquals("令和,記念", sudachi[0].second)
+
+        // 3. UniDic 17-col CSV
+        val unidicLine = "吾輩,4786,4786,5200,名詞,普通名詞,一般,*,*,*,ワガハイ,ワガハイ,吾輩,ワガハイ,和,*,*,*"
+        val (fmtUnidic, unidic) = ExtraDictManager.parseLineToTsv(unidicLine)
+        assertEquals("UniDic CSV", fmtUnidic)
+        assertEquals("わがはい", unidic[0].first)
+        assertEquals("吾輩", unidic[0].second)
+
+        // 4. Japan Post KEN_ALL.CSV
+        val kenAll = "13101,\"100  \",\"1000001\",ﾄｳｷｮｳﾄ,ﾁﾖﾀﾞｸ,ﾁﾖﾀﾞ,\"東京都\",\"千代田区\",\"千代田（次のビルを除く）\",1,0,1,0,0,0"
+        val (fmtPostal, postal) = ExtraDictManager.parseLineToTsv(kenAll)
+        assertEquals("郵便番号CSV", fmtPostal)
+        assertEquals(2, postal.size)
+        assertEquals("1000001", postal[0].first)
+        assertEquals("100-0001", postal[1].first)
+        assertEquals("東京都千代田区千代田", postal[0].second)
+
+        // 5. SKK okuri-ari skip & Lisp (concat "...") decode
+        val (fmtOkuri, okuri) = ExtraDictManager.parseLineToTsv("たべr /食べ/")
+        assertEquals("", fmtOkuri)
+        assertTrue(okuri.isEmpty())
+
+        val (fmtSkkConcat, skkConcat) = ExtraDictManager.parseLineToTsv("すらっしゅ /(concat \"a\\057b\\073c\")/")
+        assertEquals("SKK", fmtSkkConcat)
+        assertEquals("a/b;c", skkConcat[0].second)
+
+        // 6. macOS .plist XML
+        val plistXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <plist version="1.0"><array>
+              <dict><key>phrase</key><string>お疲れ様です！</string><key>shortcut</key><string>おつ</string></dict>
+              <dict><key>phrase</key><string>A &amp; B</string><key>shortcut</key><string>えーびー</string></dict>
+            </array></plist>
+        """.trimIndent()
+        val plistEntries = ExtraDictManager.parsePlistXml(plistXml)
+        assertEquals(2, plistEntries.size)
+        assertEquals("おつ", plistEntries[0].first)
+        assertEquals("お疲れ様です！", plistEntries[0].second)
+        assertEquals("A & B", plistEntries[1].second)
+
+        // 7. Charset auto-detection (UTF-8, UTF-16LE BOM, EUC-JP, Shift_JIS/MS932)
+        assertEquals(Charsets.UTF_8, ExtraDictManager.detectCharset("とうきょう\t東京\n".toByteArray(Charsets.UTF_8)))
+        val msImeBytes = byteArrayOf(0xFF.toByte(), 0xFE.toByte()) +
+            "!Microsoft IME Dictionary Tool\nきょう\t今日\t名詞\n".toByteArray(Charsets.UTF_16LE)
+        assertEquals(Charsets.UTF_16LE, ExtraDictManager.detectCharset(msImeBytes))
+        val eucBytes = ";; okuri-nasi entries.\nとうきょう /東京/\n".toByteArray(java.nio.charset.Charset.forName("EUC-JP"))
+        assertEquals("EUC-JP", ExtraDictManager.detectCharset(eucBytes).name())
+        val sjisBytes = "!!ATOK_TANGO_TEXT_HEADER\nきょう\t今日\t名詞\n".toByteArray(java.nio.charset.Charset.forName("MS932"))
+        val sjisDetected = ExtraDictManager.detectCharset(sjisBytes).name()
+        val sjisLow = sjisDetected.lowercase()
+        assertTrue("Expected Shift_JIS/MS932, got $sjisDetected", sjisLow.contains("31j") || sjisLow.contains("shift") || sjisLow.contains("932"))
+
+        // 8. End-to-end .zip streaming (Gboard PersonalDictionary.zip) & EUC-JP SKK okuri-ari section skip
+        val zipBaos = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(zipBaos).use { zos ->
+            zos.putNextEntry(java.util.zip.ZipEntry("dictionary.txt"))
+            zos.write("# Gboard Dictionary version:1\nこめたいぷ\tC₀meType\tja-JP\n".toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+        }
+        val zipOut = ArrayList<Triple<String, String, Int>>()
+        val (zipFmt, zipCnt) = ExtraDictManager.parseStreamToEntries(java.io.ByteArrayInputStream(zipBaos.toByteArray())) { r, w, c ->
+            zipOut.add(Triple(r, w, c))
+        }
+        assertEquals("Gboard", zipFmt)
+        assertEquals(1, zipCnt)
+        assertEquals("C₀meType", zipOut[0].second)
+
+        val skkStreamBytes = (
+            ";; okuri-ari entries.\n" +
+                "おくr /送/\n" +
+                ";; okuri-nasi entries.\n" +
+                "とうきょう /東京/\n"
+            ).toByteArray(java.nio.charset.Charset.forName("EUC-JP"))
+        val skkOut = ArrayList<Triple<String, String, Int>>()
+        val (skkFmt, skkCnt) = ExtraDictManager.parseStreamToEntries(java.io.ByteArrayInputStream(skkStreamBytes)) { r, w, c ->
+            skkOut.add(Triple(r, w, c))
+        }
+        assertEquals("SKK", skkFmt)
+        assertEquals(1, skkCnt)
+        assertEquals("東京", skkOut[0].second)
+    }
 }

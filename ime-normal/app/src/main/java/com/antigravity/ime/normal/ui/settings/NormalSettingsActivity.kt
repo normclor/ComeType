@@ -1112,20 +1112,20 @@ private fun MozcAndDictTab(
         }
 
         HorizontalDivider()
-        Text("固有名詞・拡張辞書マネージャー（NEologd / SKK / TSV対応）", fontWeight = FontWeight.Bold)
+        Text("固有名詞・拡張辞書マネージャー（多様な辞書形式に対応）", fontWeight = FontWeight.Bold)
         Text(
-            "GitHub Releases から配布中の NEologd/MeCab 辞書（ComeType-NEologd-MeCab.tsv.gz）や、手持ちの MeCab CSV / SKK-JISYO / Mozc TSV を読み込めます",
+            "NEologd / SudachiDict CSV / UniDic / SKK-JISYO（EUC-JP対応）/ Mozc OSS / Gboard(.zip) / MS-IME(UTF-16) / ATOK / macOS(.plist) / 郵便番号CSV（KEN_ALL）を読み込めます（.gz / .zip / Shift_JIS / EUC-JP 自動判別）",
             style = MaterialTheme.typography.bodySmall
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Button(onClick = { extraDictLauncher.launch(arrayOf("*/*")) }) {
-                Text("NEologd/MeCab・外部辞書を導入 (.tsv.gz / .csv / .tsv / SKK)", fontSize = 12.sp)
+                Text("拡張辞書を導入 (.tsv.gz / .zip / .csv / .tsv / .plist / SKK)", fontSize = 12.sp)
             }
             OutlinedButton(onClick = {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/normclor/ComeType/releases"))
                 context.startActivity(intent)
             }) {
-                Text("GitHub Releases から NEologd/MeCab 辞書を取得", fontSize = 12.sp)
+                Text("GitHub Releases から公式拡張辞書（NEologd / SKK 等）を取得", fontSize = 12.sp)
             }
         }
         extraDicts.forEach { dict ->

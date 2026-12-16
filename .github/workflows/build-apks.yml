@@ -294,6 +294,12 @@ jobs:
           python3 scripts/build_neologd_dictionary.py
           cp dist/ComeType-NEologd-MeCab.tsv.gz release-assets/ComeType-NEologd-MeCab.tsv.gz
 
+      - name: Build SKK-JISYO Dictionary Packages (Optional Add-on)
+        run: |
+          python3 scripts/build_skk_dictionaries.py
+          cp dist/ComeType-SKK-ProperNoun.tsv.gz release-assets/ComeType-SKK-ProperNoun.tsv.gz
+          cp dist/ComeType-SKK-L.tsv.gz release-assets/ComeType-SKK-L.tsv.gz
+
       - name: Determine Release Channel & Metadata
         id: meta
         run: |
