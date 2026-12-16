@@ -98,6 +98,103 @@ bool startsWith(const std::string& str, const std::string& prefix) {
     return str.size() >= prefix.size() && str.compare(0, prefix.size(), prefix) == 0;
 }
 
+std::string toUpperAscii(const std::string& s) {
+    std::string out = s;
+    for (char& c : out) {
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    return out;
+}
+
+std::string applyEnglishCasing(const std::string& dictWord, const std::string& userDisplay) {
+    bool hasIntrinsicUpper = false;
+    for (char c : dictWord) {
+        if (c >= 'A' && c <= 'Z') {
+            hasIntrinsicUpper = true;
+            break;
+        }
+    }
+    bool hasAsciiLetter = false;
+    bool hasLower = false;
+    for (char c : userDisplay) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) hasAsciiLetter = true;
+        if (c >= 'a' && c <= 'z') hasLower = true;
+    }
+    const bool allUpper = userDisplay.size() >= 2 && hasAsciiLetter && !hasLower;
+    const bool firstUpper = !userDisplay.empty() && userDisplay[0] >= 'A' && userDisplay[0] <= 'Z' && !allUpper;
+
+    if (allUpper) return toUpperAscii(dictWord);
+    if (hasIntrinsicUpper) return dictWord;
+    if (firstUpper) {
+        std::string out = dictWord;
+        for (char& c : out) {
+            if (c >= 'a' && c <= 'z') {
+                c = static_cast<char>(c - 'a' + 'A');
+                break;
+            }
+            if (c >= 'A' && c <= 'Z') break;
+        }
+        return out;
+    }
+    return dictWord;
+}
+
+bool isDamerauDist1(const std::string& a, const std::string& b) {
+    const size_t la = a.size();
+    const size_t lb = b.size();
+    if (la == lb) {
+        if (a == b) return false;
+        size_t i = 0;
+        while (i < la && a[i] == b[i]) ++i;
+        if (a.compare(i + 1, std::string::npos, b, i + 1, std::string::npos) == 0) return true;
+        return (i + 1 < la && a[i] == b[i + 1] && a[i + 1] == b[i] &&
+                a.compare(i + 2, std::string::npos, b, i + 2, std::string::npos) == 0);
+    }
+    if (la + 1 == lb) {
+        size_t i = 0;
+        while (i < la && a[i] == b[i]) ++i;
+        return a.compare(i, std::string::npos, b, i + 1, std::string::npos) == 0;
+    }
+    if (la == lb + 1) {
+        size_t i = 0;
+        while (i < lb && a[i] == b[i]) ++i;
+        return a.compare(i + 1, std::string::npos, b, i, std::string::npos) == 0;
+    }
+    return false;
+}
+
+const char* qwertyNeighbors(char c) {
+    switch (c) {
+        case 'a': return "qwsz";
+        case 'b': return "vghn";
+        case 'c': return "xdfv";
+        case 'd': return "serfcx";
+        case 'e': return "wsdr";
+        case 'f': return "drtgvc";
+        case 'g': return "ftyhbv";
+        case 'h': return "gyujnb";
+        case 'i': return "ujko";
+        case 'j': return "huikmn";
+        case 'k': return "jiolm";
+        case 'l': return "kop";
+        case 'm': return "njk";
+        case 'n': return "bhjm";
+        case 'o': return "iklp";
+        case 'p': return "ol";
+        case 'q': return "wa";
+        case 'r': return "edft";
+        case 's': return "awedxz";
+        case 't': return "rfgy";
+        case 'u': return "yhji";
+        case 'v': return "cfgb";
+        case 'w': return "qase";
+        case 'x': return "zsdc";
+        case 'y': return "tghu";
+        case 'z': return "asx";
+        default: return "";
+    }
+}
+
 std::vector<size_t> utf8CharOffsets(const std::string& s) {
     std::vector<size_t> offsets;
     offsets.reserve(s.size() / 2 + 2);
@@ -243,12 +340,27 @@ int MozcCoreEngine::findFirstPrefixGroup(const std::string& prefix) const {
     return -1;
 }
 
+int MozcCoreEngine::findFirstEnWithPrefix(const std::string& lowerPrefix) const {
+    auto it = std::lower_bound(
+        systemEnDict_.begin(),
+        systemEnDict_.end(),
+        lowerPrefix,
+        [](const EnDictEntry& e, const std::string& val) {
+            return e.lowerWord < val;
+        }
+    );
+    if (it != systemEnDict_.end() && startsWith(it->lowerWord, lowerPrefix)) {
+        return static_cast<int>(it - systemEnDict_.begin());
+    }
+    return -1;
+}
+
 void MozcCoreEngine::loadEnTsv(const std::string& enTsv) {
     if (enTsv.empty()) return;
     std::unordered_set<std::string> existingEn;
     existingEn.reserve(systemEnDict_.size() + 16384);
     for (const auto& e : systemEnDict_) {
-        existingEn.insert(toLowerAscii(e.word));
+        existingEn.insert(e.lowerWord);
     }
     std::istringstream iss(enTsv);
     std::string line;
@@ -260,12 +372,13 @@ void MozcCoreEngine::loadEnTsv(const std::string& enTsv) {
         std::string word = (t1 == std::string::npos) ? line : line.substr(0, t1);
         int rank = (t1 == std::string::npos) ? fallbackRank++ : std::atoi(line.substr(t1 + 1).c_str());
         if (word.empty()) continue;
-        if (existingEn.insert(toLowerAscii(word)).second) {
-            systemEnDict_.push_back({std::move(word), rank});
+        std::string lw = toLowerAscii(word);
+        if (existingEn.insert(lw).second) {
+            systemEnDict_.push_back({std::move(word), std::move(lw), rank});
         }
     }
     std::sort(systemEnDict_.begin(), systemEnDict_.end(), [](const EnDictEntry& a, const EnDictEntry& b) {
-        if (a.word != b.word) return a.word < b.word;
+        if (a.lowerWord != b.lowerWord) return a.lowerWord < b.lowerWord;
         return a.rank < b.rank;
     });
 }
@@ -453,6 +566,24 @@ bool MozcCoreEngine::loadBinaryAssets(
             int16_t bonus = rd.i16();
             collocations_[p + "\t" + n] = bonus;
         }
+        if (rd.has(4)) {
+            uint32_t enCnt = rd.u32();
+            systemEnDict_.clear();
+            systemEnDict_.reserve(enCnt);
+            for (uint32_t i = 0; i < enCnt && rd.has(3); ++i) {
+                uint16_t rank = rd.u16();
+                uint8_t wb = rd.u8();
+                std::string w = rd.str(wb);
+                if (!w.empty()) {
+                    std::string lw = toLowerAscii(w);
+                    systemEnDict_.push_back({std::move(w), std::move(lw), static_cast<int>(rank)});
+                }
+            }
+            std::sort(systemEnDict_.begin(), systemEnDict_.end(), [](const EnDictEntry& a, const EnDictEntry& b) {
+                if (a.lowerWord != b.lowerWord) return a.lowerWord < b.lowerWord;
+                return a.rank < b.rank;
+            });
+        }
     }
 
     // 3. Parse MLEX
@@ -506,8 +637,9 @@ bool MozcCoreEngine::loadBinaryAssets(
         }
     }
 
-    initDefaultLexicon(); // No-op if already loaded? Wait: don't overwrite loaded EN/JP!
-    // Only seed defaultEn if enTsv empty and systemEnDict_ empty
+    if (systemEnDict_.empty()) {
+        initDefaultLexicon();
+    }
     loadEnTsv(enTsv);
     return true;
 }
@@ -1397,25 +1529,91 @@ std::vector<MozcCandidate> MozcCoreEngine::buildCandidates(
         addCand(display, 8000, key);
         std::string lowerDisplay = toLowerAscii(display);
         if (!lowerDisplay.empty() && !systemEnDict_.empty()) {
-            auto it = std::lower_bound(
-                systemEnDict_.begin(),
-                systemEnDict_.end(),
-                lowerDisplay,
-                [](const EnDictEntry& e, const std::string& val) {
-                    return e.word < val;
+            struct EnHit {
+                size_t idx;
+                int score;
+            };
+            std::vector<EnHit> prefixHits;
+            prefixHits.reserve(64);
+            int prefixHitCount = 0;
+
+            int startIdx = findFirstEnWithPrefix(lowerDisplay);
+            if (startIdx >= 0) {
+                int scanned = 0;
+                for (size_t i = static_cast<size_t>(startIdx); i < systemEnDict_.size() && scanned < 4000; ++i, ++scanned) {
+                    const EnDictEntry& e = systemEnDict_[i];
+                    if (!startsWith(e.lowerWord, lowerDisplay)) break;
+                    ++prefixHitCount;
+                    if (e.lowerWord == lowerDisplay) {
+                        std::string adapted = applyEnglishCasing(e.word, display);
+                        int sc = (adapted != display) ? 8400 : 7900;
+                        prefixHits.push_back({i, sc});
+                    } else {
+                        int lenDelta = static_cast<int>(e.lowerWord.size() - lowerDisplay.size());
+                        int rankPenalty = std::min(e.rank / 12, 3200);
+                        int sc = 7400 - rankPenalty - std::min(lenDelta * 35, 700);
+                        prefixHits.push_back({i, sc});
+                    }
                 }
-            );
-            int scanned = 0;
-            while (it != systemEnDict_.end() && scanned < 300) {
-                std::string wl = toLowerAscii(it->word);
-                if (!startsWith(wl, lowerDisplay)) break;
-                if (wl == lowerDisplay) {
-                    addCand(it->word, 7500, key);
-                } else {
-                    addCand(it->word, 6900 - std::min(it->rank / 4, 2500) - static_cast<int>(it->word.size()) * 10, key);
+                std::sort(prefixHits.begin(), prefixHits.end(), [](const EnHit& a, const EnHit& b) {
+                    return a.score > b.score;
+                });
+                const size_t pcap = std::min<size_t>(prefixHits.size(), 30);
+                for (size_t i = 0; i < pcap; ++i) {
+                    const EnDictEntry& e = systemEnDict_[prefixHits[i].idx];
+                    addCand(applyEnglishCasing(e.word, display), prefixHits[i].score, key);
                 }
-                ++it;
-                ++scanned;
+            }
+
+            // Conditional distance-1 fuzzy search when exact prefix hits < 3
+            if (lowerDisplay.size() >= 3 && prefixHitCount < 3) {
+                std::vector<EnHit> fuzzyHits;
+                fuzzyHits.reserve(32);
+                const size_t dlen = lowerDisplay.size();
+
+                auto scanBucket = [&](char lead, bool sameFirstOnly) {
+                    std::string p(1, lead);
+                    int bIdx = findFirstEnWithPrefix(p);
+                    if (bIdx < 0) return;
+                    for (size_t i = static_cast<size_t>(bIdx); i < systemEnDict_.size(); ++i) {
+                        const EnDictEntry& e = systemEnDict_[i];
+                        if (e.lowerWord.empty() || e.lowerWord[0] != lead) break;
+                        const size_t wlen = e.lowerWord.size();
+                        if (sameFirstOnly) {
+                            if (wlen != dlen) continue;
+                            if (e.lowerWord.compare(1, std::string::npos, lowerDisplay, 1, std::string::npos) != 0) continue;
+                        } else {
+                            if (wlen + 1 < dlen || wlen > dlen + 1) continue;
+                            if (!isDamerauDist1(lowerDisplay, e.lowerWord)) continue;
+                        }
+                        int base = (prefixHitCount == 0) ? 8200 : 7100;
+                        int penalty = std::min(e.rank / 10, 2600) + (lead != lowerDisplay[0] ? 120 : 0);
+                        fuzzyHits.push_back({i, base - penalty});
+                    }
+                };
+
+                char c0 = lowerDisplay[0];
+                if (c0 >= 'a' && c0 <= 'z') {
+                    scanBucket(c0, false);
+                }
+                char c1 = lowerDisplay[1];
+                if (c1 >= 'a' && c1 <= 'z' && c1 != c0) {
+                    scanBucket(c1, false);
+                }
+                if (fuzzyHits.size() < 5 && c0 >= 'a' && c0 <= 'z') {
+                    const char* neighbors = qwertyNeighbors(c0);
+                    for (const char* p = neighbors; *p != '\0'; ++p) {
+                        if (*p != c1) scanBucket(*p, true);
+                    }
+                }
+                std::sort(fuzzyHits.begin(), fuzzyHits.end(), [](const EnHit& a, const EnHit& b) {
+                    return a.score > b.score;
+                });
+                const size_t fcap = std::min<size_t>(fuzzyHits.size(), 10);
+                for (size_t i = 0; i < fcap; ++i) {
+                    const EnDictEntry& e = systemEnDict_[fuzzyHits[i].idx];
+                    addCand(applyEnglishCasing(e.word, display), fuzzyHits[i].score, key);
+                }
             }
         }
     }
@@ -1516,7 +1714,9 @@ void MozcCoreEngine::initDefaultLexicon() {
         };
         systemEnDict_.reserve(defaultEn.size());
         for (size_t i = 0; i < defaultEn.size(); ++i) {
-            systemEnDict_.push_back({defaultEn[i], static_cast<int>(i + 1)});
+            std::string w = defaultEn[i];
+            std::string lw = toLowerAscii(w);
+            systemEnDict_.push_back({std::move(w), std::move(lw), static_cast<int>(i + 1)});
         }
     }
     if (!groups_.empty()) return;

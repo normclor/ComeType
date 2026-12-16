@@ -189,7 +189,7 @@ class JvmMozcBackend : MozcBackend {
 
     private data class LexEntry(val lid: Int, val rid: Int, val cost: Int, val surface: String)
     private data class ReadingGroup(val reading: String, val offset: Int, val count: Int)
-    private data class EnSysEntry(val word: String, val rank: Int)
+    private data class EnSysEntry(val word: String, val lowerWord: String, val rank: Int)
     private data class SuffixRule(val reading: String, val lid: Int, val rid: Int, val cost: Int, val surface: String)
     private data class ReadingCorrection(val errReading: String, val corReading: String, val word: String)
     private data class CandInternal(val text: String, val consumedChars: Int)
@@ -315,7 +315,7 @@ class JvmMozcBackend : MozcBackend {
                 "where", "which", "while", "who", "why", "will", "with", "word", "work", "world",
                 "would", "write", "year", "yes", "you", "your", "youtube", "zero"
             )
-            systemEn = defaultEn.mapIndexed { i, w -> EnSysEntry(w, i + 1) }
+            systemEn = defaultEn.mapIndexed { i, w -> EnSysEntry(w, w.lowercase(Locale.ROOT), i + 1) }
         }
         if (groups.isEmpty()) {
             val seedMap = HashMap<String, MutableList<LexEntry>>()
@@ -366,7 +366,10 @@ class JvmMozcBackend : MozcBackend {
 
     private fun loadEnTsv(enTsv: String) {
         if (enTsv.isEmpty()) return
-        val enMap = LinkedHashMap<String, EnSysEntry>()
+        val enMap = LinkedHashMap<String, EnSysEntry>(systemEn.size + 1024)
+        for (e in systemEn) {
+            enMap.putIfAbsent(e.lowerWord, e)
+        }
         var fallback = 1000
         for (raw in enTsv.lineSequence()) {
             val line = raw.trimEnd('\r')
@@ -374,9 +377,12 @@ class JvmMozcBackend : MozcBackend {
             val parts = line.split('\t')
             val w = parts[0]
             val rank = parts.getOrNull(1)?.toIntOrNull() ?: fallback++
-            if (w.isNotEmpty()) enMap.putIfAbsent(w.lowercase(Locale.ROOT), EnSysEntry(w, rank))
+            if (w.isNotEmpty()) {
+                val lw = w.lowercase(Locale.ROOT)
+                enMap.putIfAbsent(lw, EnSysEntry(w, lw, rank))
+            }
         }
-        systemEn = enMap.values.sortedBy { it.word.lowercase(Locale.ROOT) }
+        systemEn = enMap.values.sortedWith(compareBy<EnSysEntry> { it.lowerWord }.thenBy { it.rank })
     }
 
     private fun loadExtraFiles(tempMap: HashMap<String, MutableList<LexEntry>>, extraFilePaths: List<String>) {
@@ -539,6 +545,23 @@ class JvmMozcBackend : MozcBackend {
         }
         collocations = colMapParsed
 
+        if (auxBuf.remaining() >= 4) {
+            val enCnt = auxBuf.int
+            val enList = ArrayList<EnSysEntry>(enCnt)
+            repeat(enCnt) {
+                if (auxBuf.remaining() < 3) return@repeat
+                val rank = auxBuf.short.toInt() and 0xFFFF
+                val wLen = auxBuf.get().toInt() and 0xFF
+                val wb = ByteArray(wLen).also { auxBuf.get(it) }
+                val w = String(wb, Charsets.UTF_8)
+                if (w.isNotEmpty()) {
+                    enList.add(EnSysEntry(w, w.lowercase(Locale.ROOT), rank))
+                }
+            }
+            enList.sortWith(compareBy<EnSysEntry> { it.lowerWord }.thenBy { it.rank })
+            systemEn = enList
+        }
+
         // 3. MLEX
         val lexBuf = ByteBuffer.wrap(inflate(lexZ)).order(ByteOrder.LITTLE_ENDIAN)
         val mlex = ByteArray(4).also { lexBuf.get(it) }
@@ -613,6 +636,90 @@ class JvmMozcBackend : MozcBackend {
             else return mid
         }
         return -1
+    }
+
+    private fun findFirstEnWithPrefix(lowerPrefix: String): Int {
+        var lo = 0
+        var hi = systemEn.size - 1
+        var ans = -1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val lw = systemEn[mid].lowerWord
+            if (lw >= lowerPrefix) {
+                ans = mid
+                hi = mid - 1
+            } else {
+                lo = mid + 1
+            }
+        }
+        return if (ans >= 0 && systemEn[ans].lowerWord.startsWith(lowerPrefix)) ans else -1
+    }
+
+    private fun applyEnglishCasing(dictWord: String, userDisplay: String): String {
+        var hasIntrinsicUpper = false
+        for (c in dictWord) {
+            if (c in 'A'..'Z') {
+                hasIntrinsicUpper = true
+                break
+            }
+        }
+        var hasAsciiLetter = false
+        var hasLower = false
+        for (c in userDisplay) {
+            if (c in 'a'..'z' || c in 'A'..'Z') hasAsciiLetter = true
+            if (c in 'a'..'z') hasLower = true
+        }
+        val allUpper = userDisplay.length >= 2 && hasAsciiLetter && !hasLower
+        val firstUpper = userDisplay.isNotEmpty() && userDisplay[0] in 'A'..'Z' && !allUpper
+
+        if (allUpper) return dictWord.uppercase(Locale.ROOT)
+        if (hasIntrinsicUpper) return dictWord
+        if (firstUpper) {
+            val sb = StringBuilder(dictWord)
+            for (i in 0 until sb.length) {
+                val c = sb[i]
+                if (c in 'a'..'z') {
+                    sb.setCharAt(i, (c.code - 'a'.code + 'A'.code).toChar())
+                    break
+                }
+                if (c in 'A'..'Z') break
+            }
+            return sb.toString()
+        }
+        return dictWord
+    }
+
+    private fun isDamerauDist1(a: String, b: String): Boolean {
+        val la = a.length
+        val lb = b.length
+        if (la == lb) {
+            if (a == b) return false
+            var i = 0
+            while (i < la && a[i] == b[i]) i++
+            if (a.regionMatches(i + 1, b, i + 1, la - i - 1)) return true
+            return i + 1 < la && a[i] == b[i + 1] && a[i + 1] == b[i] &&
+                a.regionMatches(i + 2, b, i + 2, la - i - 2)
+        }
+        if (la + 1 == lb) {
+            var i = 0
+            while (i < la && a[i] == b[i]) i++
+            return a.regionMatches(i, b, i + 1, la - i)
+        }
+        if (la == lb + 1) {
+            var i = 0
+            while (i < lb && a[i] == b[i]) i++
+            return a.regionMatches(i + 1, b, i, lb - i)
+        }
+        return false
+    }
+
+    private fun qwertyNeighbors(c: Char): String = when (c) {
+        'a' -> "qwsz"; 'b' -> "vghn"; 'c' -> "xdfv"; 'd' -> "serfcx"; 'e' -> "wsdr"
+        'f' -> "drtgvc"; 'g' -> "ftyhbv"; 'h' -> "gyujnb"; 'i' -> "ujko"; 'j' -> "huikmn"
+        'k' -> "jiolm"; 'l' -> "kop"; 'm' -> "njk"; 'n' -> "bhjm"; 'o' -> "iklp"
+        'p' -> "ol"; 'q' -> "wa"; 'r' -> "edft"; 's' -> "awedxz"; 't' -> "rfgy"
+        'u' -> "yhji"; 'v' -> "cfgb"; 'w' -> "qase"; 'x' -> "zsdc"; 'y' -> "tghu"
+        'z' -> "asx"; else -> ""
     }
 
     private fun findFirstPrefixGroup(prefix: String): Int {
@@ -1204,10 +1311,76 @@ class JvmMozcBackend : MozcBackend {
             if (halfKata != hira && halfKata != kata) add(halfKata, 4500, key)
         } else {
             add(display, 8000, key)
-            for (e in systemEn) {
-                if (e.word.equals(display, ignoreCase = true)) add(e.word, 7500, key)
-                else if (e.word.lowercase(Locale.ROOT).startsWith(lowerKey)) {
-                    add(e.word, 6900 - (e.rank / 4).coerceAtMost(2500) - e.word.length * 10, key)
+            val lowerDisplay = display.lowercase(Locale.ROOT)
+            if (lowerDisplay.isNotEmpty() && systemEn.isNotEmpty()) {
+                class EnHit(val idx: Int, val score: Int)
+                val prefixHits = ArrayList<EnHit>(64)
+                var prefixHitCount = 0
+
+                val startIdx = findFirstEnWithPrefix(lowerDisplay)
+                if (startIdx >= 0) {
+                    var scanned = 0
+                    for (i in startIdx until systemEn.size) {
+                        if (scanned++ >= 4000) break
+                        val e = systemEn[i]
+                        if (!e.lowerWord.startsWith(lowerDisplay)) break
+                        prefixHitCount++
+                        if (e.lowerWord == lowerDisplay) {
+                            val adapted = applyEnglishCasing(e.word, display)
+                            val sc = if (adapted != display) 8400 else 7900
+                            prefixHits.add(EnHit(i, sc))
+                        } else {
+                            val lenDelta = e.lowerWord.length - lowerDisplay.length
+                            val rankPenalty = (e.rank / 12).coerceAtMost(3200)
+                            val sc = 7400 - rankPenalty - (lenDelta * 35).coerceAtMost(700)
+                            prefixHits.add(EnHit(i, sc))
+                        }
+                    }
+                    prefixHits.sortByDescending { it.score }
+                    for (h in prefixHits.take(30)) {
+                        val e = systemEn[h.idx]
+                        add(applyEnglishCasing(e.word, display), h.score, key)
+                    }
+                }
+
+                if (lowerDisplay.length >= 3 && prefixHitCount < 3) {
+                    val fuzzyHits = ArrayList<EnHit>(32)
+                    val dlen = lowerDisplay.length
+
+                    fun scanBucket(lead: Char, sameFirstOnly: Boolean) {
+                        val bIdx = findFirstEnWithPrefix(lead.toString())
+                        if (bIdx < 0) return
+                        for (i in bIdx until systemEn.size) {
+                            val e = systemEn[i]
+                            if (e.lowerWord.isEmpty() || e.lowerWord[0] != lead) break
+                            val wlen = e.lowerWord.length
+                            if (sameFirstOnly) {
+                                if (wlen != dlen) continue
+                                if (!e.lowerWord.regionMatches(1, lowerDisplay, 1, dlen - 1)) continue
+                            } else {
+                                if (wlen + 1 < dlen || wlen > dlen + 1) continue
+                                if (!isDamerauDist1(lowerDisplay, e.lowerWord)) continue
+                            }
+                            val base = if (prefixHitCount == 0) 8200 else 7100
+                            val penalty = (e.rank / 10).coerceAtMost(2600) + if (lead != lowerDisplay[0]) 120 else 0
+                            fuzzyHits.add(EnHit(i, base - penalty))
+                        }
+                    }
+
+                    val c0 = lowerDisplay[0]
+                    if (c0 in 'a'..'z') scanBucket(c0, false)
+                    val c1 = lowerDisplay[1]
+                    if (c1 in 'a'..'z' && c1 != c0) scanBucket(c1, false)
+                    if (fuzzyHits.size < 5 && c0 in 'a'..'z') {
+                        for (nc in qwertyNeighbors(c0)) {
+                            if (nc != c1) scanBucket(nc, true)
+                        }
+                    }
+                    fuzzyHits.sortByDescending { it.score }
+                    for (h in fuzzyHits.take(10)) {
+                        val e = systemEn[h.idx]
+                        add(applyEnglishCasing(e.word, display), h.score, key)
+                    }
                 }
             }
         }

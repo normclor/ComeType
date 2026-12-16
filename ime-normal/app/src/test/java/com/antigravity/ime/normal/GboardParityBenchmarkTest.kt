@@ -226,4 +226,70 @@ class GboardParityBenchmarkTest {
         println("Google Mozc evaluation.tsv: $passed/$total (${"%.1f".format(100.0 * passed / maxOf(1, total))}%), avg ${"%.2f".format(avgMs)} ms/sentence")
         assertTrue("Expected >= 88% on official Mozc evaluation.tsv, got $passed/$total", passed * 100 >= total * 88)
     }
+
+    @Test
+    fun english35kDictionaryCasingAndFuzzyCorrectionWork() {
+        val backend = loadProductionBackend()
+        backend.setJapaneseMode(false)
+
+        // 1. Common & technical prefix predictions from 38k+ English dict
+        val t0 = System.nanoTime()
+        val progr = typeText(backend, "progr").candidates
+        assertTrue("Expected program/programming in $progr", progr.contains("program") && progr.contains("programming"))
+
+        val implem = typeText(backend, "implem").candidates
+        assertTrue("Expected implement/implementation in $implem", implem.any { it.startsWith("implement") })
+
+        val algo = typeText(backend, "algo").candidates
+        assertTrue("Expected algorithm in $algo", algo.contains("algorithm"))
+
+        // 2. Curated IT proper casing (preserving GitHub/API/Android/TypeScript)
+        val gh = typeText(backend, "github").candidates
+        assertEquals("GitHub", gh.first())
+        assertTrue(gh.contains("github"))
+
+        val api = typeText(backend, "api").candidates
+        assertEquals("API", api.first())
+
+        val andro = typeText(backend, "andro").candidates
+        assertTrue("Expected Android in $andro", andro.contains("Android"))
+
+        val ts = typeText(backend, "typescr").candidates
+        assertTrue("Expected TypeScript in $ts", ts.contains("TypeScript"))
+
+        // 3. Shift case adaptation (Prog -> Program, PROG -> PROGRAM)
+        val capProg = typeText(backend, "Prog").candidates
+        assertTrue("Expected Program in $capProg", capProg.contains("Program"))
+
+        val upperProg = typeText(backend, "PROG").candidates
+        assertTrue("Expected PROGRAM in $upperProg", upperProg.contains("PROGRAM"))
+
+        // 4. Distance-1 fuzzy typo correction (transposition, missing char, extra char, 1st-char QWERTY)
+        val adnroid = typeText(backend, "adnroid").candidates
+        assertTrue("Expected Android for typo 'adnroid' in $adnroid", adnroid.take(3).contains("Android"))
+
+        val githbu = typeText(backend, "githbu").candidates
+        assertTrue("Expected GitHub for typo 'githbu' in $githbu", githbu.take(3).contains("GitHub"))
+
+        val teh = typeText(backend, "teh").candidates
+        assertTrue("Expected 'the' for typo 'teh' in $teh", teh.take(3).contains("the"))
+
+        val progam = typeText(backend, "progam").candidates
+        assertTrue("Expected 'program' for typo 'progam' in $progam", progam.take(3).contains("program"))
+
+        val keybord = typeText(backend, "keybord").candidates
+        assertTrue("Expected 'keyboard' for typo 'keybord' in $keybord", keybord.take(3).contains("keyboard"))
+
+        val dont = typeText(backend, "dont").candidates
+        assertTrue("Expected \"don't\" for 'dont' in $dont", dont.take(3).contains("don't"))
+
+        val progrram = typeText(backend, "progrram").candidates
+        assertTrue("Expected 'program' for typo 'progrram' in $progrram", progrram.take(3).contains("program"))
+
+        val fithub = typeText(backend, "fithub").candidates
+        assertTrue("Expected 'GitHub' for 1st-char QWERTY typo 'fithub' in $fithub", fithub.take(5).contains("GitHub"))
+
+        val elapsedMs = (System.nanoTime() - t0) / 1_000_000.0
+        println("English 38k+ prefix/casing/fuzzy suite (16 queries) completed in ${"%.1f".format(elapsedMs)} ms")
+    }
 }

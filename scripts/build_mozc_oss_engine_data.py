@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import collections
 import os
+import re
 import struct
 import tempfile
 import urllib.request
@@ -21,6 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS_DIR = os.path.join(ROOT, "ime-normal", "app", "src", "main", "assets")
 CACHE_DIR = os.path.join(tempfile.gettempdir(), "mozc_oss_cache")
 MOZC_BASE = "https://raw.githubusercontent.com/google/mozc/master/src/data"
+EN_FREQ_URL = "https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018/en/en_50k.txt"
 
 REQUIRED_FILES = [
     "dictionary_oss/id.def",
@@ -42,6 +44,16 @@ def ensure_mozc_cache() -> None:
         print(f"Downloading {url} ...", flush=True)
         req = urllib.request.Request(url, headers={"User-Agent": "ComeType-MozcBuilder/1.0"})
         with urllib.request.urlopen(req, timeout=180) as r, open(dest, "wb") as f:
+            while True:
+                chunk = r.read(262144)
+                if not chunk:
+                    break
+                f.write(chunk)
+    en_dest = os.path.join(CACHE_DIR, "en_50k.txt")
+    if not (os.path.exists(en_dest) and os.path.getsize(en_dest) > 0):
+        print(f"Downloading {EN_FREQ_URL} ...", flush=True)
+        req = urllib.request.Request(EN_FREQ_URL, headers={"User-Agent": "ComeType-MozcBuilder/1.0"})
+        with urllib.request.urlopen(req, timeout=180) as r, open(en_dest, "wb") as f:
             while True:
                 chunk = r.read(262144)
                 if not chunk:
@@ -457,11 +469,108 @@ def build_aux_bin(sahen_ids: set[int], noun_lid: int, proper_lid: int, symbol_li
         pb, nb = p_s.encode("utf-8"), n_s.encode("utf-8")
         buf += struct.pack("<B", len(pb)) + pb + struct.pack("<B", len(nb)) + nb + struct.pack("<h", bonus)
 
+    # 38,000+ frequency-ranked English + IT/dev/Android/SNS dictionary
+    en_map: dict[str, tuple[str, int]] = {}
+    en_freq_path = os.path.join(CACHE_DIR, "en_50k.txt")
+    ascii_word_re = re.compile(r"^[a-z]{1,28}$")
+    if os.path.exists(en_freq_path):
+        rank = 1
+        with open(en_freq_path, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                parts = line.strip().split()
+                if not parts:
+                    continue
+                w = parts[0].lower()
+                if not ascii_word_re.match(w):
+                    continue
+                if len(w) == 1 and w not in ("a", "i"):
+                    continue
+                if w not in en_map:
+                    en_map[w] = (w, rank)
+                    rank += 1
+                    if len(en_map) >= 38000:
+                        break
+
+    contractions = [
+        ("I", 3), ("I'm", 15), ("I'll", 45), ("I've", 50), ("I'd", 55),
+        ("don't", 18), ("can't", 25), ("won't", 40), ("it's", 16),
+        ("you're", 28), ("we're", 42), ("they're", 48), ("that's", 30),
+        ("there's", 46), ("what's", 52), ("let's", 60), ("didn't", 44),
+        ("doesn't", 54), ("isn't", 56), ("aren't", 65), ("wasn't", 68),
+        ("weren't", 85), ("haven't", 70), ("hasn't", 90), ("hadn't", 95),
+        ("wouldn't", 75), ("couldn't", 78), ("shouldn't", 88),
+    ]
+    for cw, crank in contractions:
+        k = cw.lower()
+        prev_rank = en_map[k][1] if k in en_map else crank
+        en_map[k] = (cw, min(prev_rank, crank))
+
+    curated_it = [
+        ("GitHub", 40), ("GitLab", 220), ("Git", 70), ("API", 35), ("REST", 160),
+        ("GraphQL", 260), ("JSON", 65), ("YAML", 240), ("XML", 180), ("HTML", 90),
+        ("CSS", 95), ("SQL", 80), ("NoSQL", 320), ("HTTP", 110), ("HTTPS", 115),
+        ("URL", 55), ("URI", 250), ("USB", 120), ("CPU", 85), ("GPU", 95),
+        ("RAM", 130), ("ROM", 190), ("SSD", 150), ("HDD", 210), ("SDK", 125),
+        ("JDK", 220), ("NDK", 230), ("JNI", 280), ("APK", 140), ("AAB", 340),
+        ("IDE", 170), ("CLI", 165), ("GUI", 195), ("UI", 60), ("UX", 95),
+        ("IME", 150), ("OS", 60), ("SSH", 155), ("SSL", 160), ("TLS", 210),
+        ("DNS", 175), ("VPN", 145), ("IP", 75), ("TCP", 200), ("UDP", 240),
+        ("WiFi", 90), ("Bluetooth", 135), ("NFC", 220), ("GPS", 140), ("QR", 120),
+        ("AI", 30), ("ML", 140), ("LLM", 160), ("GPT", 150), ("Gemini", 130),
+        ("Claude", 140), ("OpenAI", 170), ("Anthropic", 210), ("Google", 35),
+        ("Android", 45), ("Kotlin", 140), ("Java", 110), ("Python", 85),
+        ("JavaScript", 100), ("TypeScript", 120), ("Rust", 130), ("Swift", 150),
+        ("Dart", 190), ("Flutter", 165), ("React", 125), ("Vue", 180),
+        ("Angular", 220), ("Next.js", 210), ("Node.js", 175), ("Vite", 240),
+        ("Webpack", 260), ("Docker", 135), ("Kubernetes", 200), ("Linux", 95),
+        ("Ubuntu", 160), ("Debian", 220), ("Windows", 70), ("PowerShell", 210),
+        ("macOS", 170), ("iOS", 80), ("iPhone", 65), ("iPad", 125),
+        ("MacBook", 180), ("Apple", 75), ("Microsoft", 95), ("Amazon", 105),
+        ("AWS", 115), ("GCP", 195), ("Azure", 170), ("Cloudflare", 180),
+        ("Firebase", 165), ("Supabase", 230), ("Vercel", 235), ("Netlify", 260),
+        ("PostgreSQL", 210), ("MySQL", 185), ("SQLite", 215), ("Redis", 200),
+        ("MongoDB", 225), ("Nginx", 220), ("Apache", 215), ("Gradle", 210),
+        ("CMake", 240), ("LLVM", 270), ("Clang", 280), ("GCC", 250),
+        ("VSCode", 160), ("IntelliJ", 230), ("Xcode", 215), ("Figma", 175),
+        ("Notion", 165), ("Slack", 150), ("Discord", 110), ("YouTube", 50),
+        ("Twitter", 80), ("Twitch", 120), ("Instagram", 100), ("TikTok", 115),
+        ("Reddit", 130), ("Wikipedia", 135), ("Steam", 125), ("Nintendo", 145),
+        ("PlayStation", 160), ("Xbox", 155), ("OAuth", 240), ("JWT", 235),
+        ("CORS", 260), ("CSRF", 290), ("XSS", 275), ("CI", 180), ("CD", 190),
+        ("DevOps", 210), ("SaaS", 215), ("PaaS", 290), ("IaaS", 310),
+        ("CRUD", 260), ("MVC", 265), ("MVVM", 275), ("SOLID", 250),
+        ("Regex", 230), ("UTF-8", 220), ("ASCII", 210), ("Unicode", 225),
+        ("WebRTC", 280), ("WebSocket", 265), ("WebAssembly", 290), ("Wasm", 310),
+        ("OpenGL", 255), ("Vulkan", 265), ("DirectX", 270), ("CUDA", 260),
+        ("PyTorch", 245), ("TensorFlow", 260), ("NumPy", 275), ("Pandas", 270),
+        ("C0meType", 120), ("ComeType", 125), ("Mozc", 180), ("Gboard", 160),
+        ("SudachiDict", 240), ("NEologd", 250), ("MeCab", 255), ("QWERTY", 210),
+        ("Viterbi", 260), ("OK", 20), ("ID", 45), ("PDF", 75), ("PNG", 115),
+        ("JPEG", 145), ("SVG", 165), ("MP4", 130), ("MP3", 125), ("ZIP", 110),
+        ("README", 140), ("TODO", 135), ("FIXME", 240), ("PR", 120), ("FAQ", 150),
+        ("DM", 95), ("PC", 55), ("TV", 50), ("VR", 110), ("AR", 150), ("XR", 230),
+        ("IoT", 185), ("LED", 135), ("OLED", 195), ("LCD", 180), ("HDMI", 165),
+        ("FPS", 125), ("Hz", 160), ("GHz", 200), ("MB", 130), ("GB", 115),
+        ("TB", 165), ("ms", 145), ("px", 150), ("dp", 180), ("sp", 195),
+    ]
+    for cw, crank in curated_it:
+        k = cw.lower()
+        prev_rank = en_map[k][1] if k in en_map else crank
+        en_map[k] = (cw, min(prev_rank, crank))
+
+    en_entries = sorted(en_map.values(), key=lambda x: x[0].lower().encode("ascii"))
+    buf += struct.pack("<I", len(en_entries))
+    for w, rank in en_entries:
+        wb = w.encode("utf-8")
+        if len(wb) > 255:
+            continue
+        buf += struct.pack("<HB", min(65535, max(1, rank)), len(wb)) + wb
+
     z = zlib.compress(bytes(buf), 9)
     out_path = os.path.join(ASSETS_DIR, "mozc_aux.bin.z")
     with open(out_path, "wb") as f:
         f.write(z)
-    print(f"Wrote {out_path}: {len(z):,} bytes (raw {len(buf):,}, rc={len(rc_list)}, sk={len(sk_list)}, zq={len(zq_items)})", flush=True)
+    print(f"Wrote {out_path}: {len(z):,} bytes (raw {len(buf):,}, rc={len(rc_list)}, sk={len(sk_list)}, zq={len(zq_items)}, en={len(en_entries)})", flush=True)
     return z
 
 

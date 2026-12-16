@@ -31,6 +31,7 @@ struct ReadingGroup {
 
 struct EnDictEntry {
     std::string word;
+    std::string lowerWord;
     int rank = 1000;
 };
 
@@ -159,6 +160,7 @@ private:
     int getConnCost(uint16_t rid, uint16_t lid) const;
     int findReadingGroup(const std::string& reading) const;
     int findFirstPrefixGroup(const std::string& prefix) const;
+    int findFirstEnWithPrefix(const std::string& lowerPrefix) const;
 
     void loadHistory();
     void saveHistory() const;
