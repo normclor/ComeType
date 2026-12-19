@@ -278,6 +278,36 @@ class LightSettingsActivity : Activity() {
         }
         root.addView(autoReduceSwitch)
 
+        val autoSendSwitch = Switch(this).apply {
+            text = "自動送信（IMF 経由で送信シグナルを送る）"
+            isChecked = prefs.getAutoSendEnabled()
+            setPadding(0, dp(8), 0, dp(4))
+            setOnCheckedChangeListener { _, isChecked ->
+                prefs.setAutoSendEnabled(isChecked)
+            }
+        }
+        root.addView(autoSendSwitch)
+
+        val autoSendDelayGroup = RadioGroup(this).apply {
+            orientation = RadioGroup.HORIZONTAL
+        }
+        val currentDelay = prefs.getAutoSendDelayMs()
+        listOf(0 to "0ms", 50 to "50ms", 100 to "100ms", 200 to "200ms").forEach { (ms, label) ->
+            val rb = RadioButton(this).apply {
+                id = View.generateViewId()
+                text = label
+                tag = ms
+                isChecked = (currentDelay == ms)
+            }
+            autoSendDelayGroup.addView(rb)
+        }
+        autoSendDelayGroup.setOnCheckedChangeListener { grp, checkedId ->
+            val selected = grp.findViewById<RadioButton>(checkedId)
+            val ms = (selected?.tag as? Int) ?: 0
+            prefs.setAutoSendDelayMs(ms)
+        }
+        root.addView(autoSendDelayGroup)
+
         // Monochrome Theme
         root.addView(makeSectionHeader("外観（白黒モノトーンのみ）"))
         val themeGroup = RadioGroup(this).apply {

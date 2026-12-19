@@ -48,6 +48,9 @@ class TopToolbarView(
         fun onClipboardPaste(text: String)
         fun onClipboardTogglePin(id: String)
         fun onClipboardToggleExpand()
+        fun onEditCursorMove(delta: Int)
+        fun onEditCursorEdge(toEnd: Boolean)
+        fun onEditAction(actionId: Int)
     }
 
     private val actionRow = LinearLayout(context).apply {
@@ -142,6 +145,21 @@ class TopToolbarView(
     private val expandClipBtn: TextView
     private val closeClipBtn: TextView
 
+    private val editBarContainer = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        visibility = View.GONE
+    }
+    private val editBarScroll = HorizontalScrollView(context).apply {
+        isHorizontalScrollBarEnabled = false
+        layoutParams = LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+    }
+    private val editBarStrip = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    private val closeEditBarBtn: TextView
+
     private val btnMode = makeToolBtn("Mozc") { callbacks.onToggleImeMode() }
     private val btnKey1OrLang = makeToolBtn("固定") {
         if (currentMode == ImeMode.GRID) callbacks.onToggleKey1Mode() else callbacks.onToggleJapaneseEnglish()
@@ -152,6 +170,7 @@ class TopToolbarView(
     private val btnEnter = makeToolBtn("↵") { callbacks.onEnter() }
     private val btnProfile: TextView
     private val btnClipboard = makeToolBtn("📋") { callbacks.onOpenClipboard() }
+    private val btnEditBar = makeToolBtn("✂") { showEditBar() }
     private val btnSettings = makeToolBtn("⚙") { callbacks.onOpenSettings() }
 
     private var currentMode: ImeMode = ImeMode.GRID
@@ -178,15 +197,16 @@ class TopToolbarView(
 
         btnProfile = makeProfileBtn()
 
-        actionRow.addView(btnMode, weightLp(0.95f))
-        actionRow.addView(btnKey1OrLang, weightLp(1.0f))
-        actionRow.addView(btnSpaceTag, weightLp(1.0f))
-        actionRow.addView(btnProfile, weightLp(1.0f))
-        actionRow.addView(btnClipboard, weightLp(0.75f))
-        actionRow.addView(btnUndo, weightLp(0.7f))
-        actionRow.addView(btnBackspace, weightLp(0.7f))
-        actionRow.addView(btnEnter, weightLp(0.7f))
-        actionRow.addView(btnSettings, weightLp(0.7f))
+        actionRow.addView(btnMode, weightLp(0.9f))
+        actionRow.addView(btnKey1OrLang, weightLp(0.95f))
+        actionRow.addView(btnSpaceTag, weightLp(0.95f))
+        actionRow.addView(btnProfile, weightLp(0.95f))
+        actionRow.addView(btnClipboard, weightLp(0.68f))
+        actionRow.addView(btnEditBar, weightLp(0.62f))
+        actionRow.addView(btnUndo, weightLp(0.65f))
+        actionRow.addView(btnBackspace, weightLp(0.65f))
+        actionRow.addView(btnEnter, weightLp(0.65f))
+        actionRow.addView(btnSettings, weightLp(0.65f))
         addView(actionRow, LayoutParams(LayoutParams.MATCH_PARENT, heightPx))
 
         candidateScroll.addView(candidateStrip, LayoutParams(LayoutParams.WRAP_CONTENT, heightPx))
@@ -215,6 +235,15 @@ class TopToolbarView(
         clipboardContainer.addView(expandClipBtn, LinearLayout.LayoutParams(dp(40), heightPx))
         clipboardContainer.addView(closeClipBtn, LinearLayout.LayoutParams(dp(40), heightPx))
         addView(clipboardContainer, LayoutParams(LayoutParams.MATCH_PARENT, heightPx))
+
+        editBarScroll.addView(editBarStrip, LayoutParams(LayoutParams.WRAP_CONTENT, heightPx))
+        closeEditBarBtn = makeToolBtn("✕") {
+            editBarContainer.visibility = View.GONE
+            actionRow.visibility = View.VISIBLE
+        }
+        editBarContainer.addView(editBarScroll)
+        editBarContainer.addView(closeEditBarBtn, LinearLayout.LayoutParams(dp(40), heightPx))
+        addView(editBarContainer, LayoutParams(LayoutParams.MATCH_PARENT, heightPx))
     }
 
     fun updateToolbarState(
@@ -275,7 +304,7 @@ class TopToolbarView(
         btnProfile.text = activeProfileName
 
         val textColor = if (darkBg) Color.WHITE else Color.rgb(20, 20, 24)
-        listOf(btnMode, btnKey1OrLang, btnSpaceTag, btnProfile, btnClipboard, btnBackspace, btnEnter, btnSettings, expandBtn, closeProfilePickerBtn, expandClipBtn, closeClipBtn).forEach {
+        listOf(btnMode, btnKey1OrLang, btnSpaceTag, btnProfile, btnClipboard, btnEditBar, btnBackspace, btnEnter, btnSettings, expandBtn, closeProfilePickerBtn, expandClipBtn, closeClipBtn, closeEditBarBtn).forEach {
             it.setTextColor(textColor)
         }
         lastUndoEnabled = null
@@ -425,9 +454,53 @@ class TopToolbarView(
 
     fun hideClipboardBar() {
         clipboardContainer.visibility = View.GONE
-        if (candidateContainer.visibility != View.VISIBLE && profilePickerContainer.visibility != View.VISIBLE) {
+        if (candidateContainer.visibility != View.VISIBLE &&
+            profilePickerContainer.visibility != View.VISIBLE &&
+            editBarContainer.visibility != View.VISIBLE
+        ) {
             actionRow.visibility = View.VISIBLE
         }
+    }
+
+    private fun showEditBar() {
+        editBarStrip.removeAllViews()
+        val textColor = if (isDarkText) Color.rgb(20, 20, 24) else Color.WHITE
+        val dividerColor = if (isDarkText) Color.argb(60, 0, 0, 0) else Color.argb(80, 255, 255, 255)
+        closeEditBarBtn.setTextColor(textColor)
+
+        val actions: List<Pair<String, () -> Unit>> = listOf(
+            "◀" to { callbacks.onEditCursorMove(-1) },
+            "▶" to { callbacks.onEditCursorMove(1) },
+            "先頭" to { callbacks.onEditCursorEdge(false) },
+            "末尾" to { callbacks.onEditCursorEdge(true) },
+            "全選択" to { callbacks.onEditAction(android.R.id.selectAll) },
+            "コピー" to { callbacks.onEditAction(android.R.id.copy) },
+            "切取" to { callbacks.onEditAction(android.R.id.cut) },
+            "貼付" to { callbacks.onEditAction(android.R.id.paste) }
+        )
+        for ((label, run) in actions) {
+            val tv = TextView(context).apply {
+                text = label
+                textSize = 13f
+                setTextColor(textColor)
+                gravity = Gravity.CENTER
+                minWidth = dp(48)
+                setPadding(dp(12), 0, dp(12), 0)
+                isSoundEffectsEnabled = false
+                isHapticFeedbackEnabled = false
+                isClickable = true
+                setOnClickListener { run() }
+            }
+            editBarStrip.addView(tv, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+            val div = View(context).apply { setBackgroundColor(dividerColor) }
+            editBarStrip.addView(div, LinearLayout.LayoutParams(1, dp(20)))
+        }
+        editBarScroll.scrollTo(0, 0)
+        actionRow.visibility = View.GONE
+        candidateContainer.visibility = View.GONE
+        profilePickerContainer.visibility = View.GONE
+        clipboardContainer.visibility = View.GONE
+        editBarContainer.visibility = View.VISIBLE
     }
 
     private fun makeProfileBtn(): TextView {

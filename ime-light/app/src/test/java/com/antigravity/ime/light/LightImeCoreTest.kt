@@ -120,7 +120,9 @@ class LightImeCoreTest {
             heightLandscapeDp = 180,
             bottomOffsetDp = 16,
             perKeyTexts = perKey,
-            autoReduceKeyboardRender = true
+            autoReduceKeyboardRender = true,
+            autoSendEnabled = true,
+            autoSendDelayMs = 50
         )
         val snap = LightPrefs.deserializeToSnapshot(json)
         assertEquals("スロット2\u2029", snap.activeText)
@@ -131,6 +133,15 @@ class LightImeCoreTest {
         assertEquals("左上", snap.perKeyTexts[0])
         assertEquals("右下 \u200C", snap.perKeyTexts[44])
         assertTrue(snap.autoReduceKeyboardRender)
+        assertTrue(snap.autoSendEnabled)
+        assertEquals(50, snap.autoSendDelayMs)
+
+        val sendOpt = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+        val goOpt = android.view.inputmethod.EditorInfo.IME_ACTION_GO
+        val noEnterOpt = sendOpt or android.view.inputmethod.EditorInfo.IME_FLAG_NO_ENTER_ACTION
+        assertEquals(sendOpt, ImfSendDispatcher.resolveSendAction(sendOpt))
+        assertEquals(goOpt, ImfSendDispatcher.resolveSendAction(goOpt))
+        assertEquals(sendOpt, ImfSendDispatcher.resolveSendAction(noEnterOpt))
     }
 
     @Test

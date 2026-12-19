@@ -27,6 +27,7 @@ import com.antigravity.ime.normal.core.BackgroundType
 import com.antigravity.ime.normal.core.EnterActionHandler
 import com.antigravity.ime.normal.core.EnterDecision
 import com.antigravity.ime.normal.core.FieldOverride
+import com.antigravity.ime.normal.core.ImfSendDispatcher
 import com.antigravity.ime.normal.core.InputFieldClassifier
 import com.antigravity.ime.normal.core.NormalPrefs
 import com.antigravity.ime.normal.core.NormalPrefsSnapshot
@@ -69,6 +70,7 @@ class NormalAutoInputMethodService : InputMethodService() {
     private var isInputViewVisible: Boolean = false
     @Volatile
     private var committedInCurrentInput: Boolean = false
+    private var pendingAutoSend: Runnable? = null
     private var lastUndoEnabled: Boolean? = null
 
     private var rootContainer: FrameLayout? = null
@@ -113,6 +115,7 @@ class NormalAutoInputMethodService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        cancelPendingAutoSend()
         serviceScope.cancel()
         try {
             unregisterReceiver(syncReceiver)
@@ -200,6 +203,7 @@ class NormalAutoInputMethodService : InputMethodService() {
         val undo = makeBarBtn("↶ Undo") { performUndo() }
         val bs = makeBarBtn("⌫") { currentInputConnection?.deleteSurroundingText(1, 0) }
         val ent = makeBarBtn("↵") { handleEnter() }
+        val send = makeBarBtn("➤ 送信") { ImfSendDispatcher.dispatchSend(currentInputConnection, currentImeOptions) }
         val cfg = makeBarBtn("⚙") {
             val intent = Intent(this, NormalSettingsActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -207,9 +211,10 @@ class NormalAutoInputMethodService : InputMethodService() {
             startActivity(intent)
         }
         bar.addView(undo, LinearLayout.LayoutParams(0, dp(40), 1f))
-        bar.addView(bs, LinearLayout.LayoutParams(0, dp(40), 1f))
-        bar.addView(ent, LinearLayout.LayoutParams(0, dp(40), 1f))
-        bar.addView(cfg, LinearLayout.LayoutParams(0, dp(40), 1f))
+        bar.addView(bs, LinearLayout.LayoutParams(0, dp(40), 0.9f))
+        bar.addView(ent, LinearLayout.LayoutParams(0, dp(40), 0.9f))
+        bar.addView(send, LinearLayout.LayoutParams(0, dp(40), 1.1f))
+        bar.addView(cfg, LinearLayout.LayoutParams(0, dp(40), 0.8f))
 
         val grid = NormalGridView(this) {
             triggerAutoCommit(isRestarting = false)
@@ -309,6 +314,7 @@ class NormalAutoInputMethodService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        cancelPendingAutoSend()
         isInputViewVisible = false
         bgLayer?.onKeyboardHidden()
         super.onFinishInputView(finishingInput)
@@ -344,6 +350,7 @@ class NormalAutoInputMethodService : InputMethodService() {
             committedInCurrentInput = true
             lastAutoChosen = text
             commitAndTrack(text)
+            scheduleAutoSendIfEnabled()
             return
         }
 
@@ -371,6 +378,7 @@ class NormalAutoInputMethodService : InputMethodService() {
                             committedInCurrentInput = true
                             lastAutoChosen = resolved
                             commitAndTrack(resolved)
+                            scheduleAutoSendIfEnabled()
                         }
                     }
                 }
@@ -393,6 +401,29 @@ class NormalAutoInputMethodService : InputMethodService() {
         committedInCurrentInput = true
         lastAutoChosen = text
         commitAndTrack(text)
+        scheduleAutoSendIfEnabled()
+    }
+
+    private fun cancelPendingAutoSend() {
+        pendingAutoSend?.let { mainHandler.removeCallbacks(it) }
+        pendingAutoSend = null
+    }
+
+    private fun scheduleAutoSendIfEnabled() {
+        cancelPendingAutoSend()
+        val s = snap ?: prefs.snapshot()
+        if (!s.autoSendEnabled || activeFieldOverride == FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE) return
+        val delay = s.autoSendDelayMs.coerceIn(0, 1000)
+        if (delay <= 0) {
+            ImfSendDispatcher.dispatchSend(currentInputConnection, currentImeOptions)
+        } else {
+            val r = Runnable {
+                pendingAutoSend = null
+                ImfSendDispatcher.dispatchSend(currentInputConnection, currentImeOptions)
+            }
+            pendingAutoSend = r
+            mainHandler.postDelayed(r, delay.toLong())
+        }
     }
 
     private fun handleEnter() {
