@@ -42,6 +42,8 @@ class LightAutoInputMethodService : InputMethodService() {
     private var lastNavBarBottomPx: Int = 0
     private var lastConfigModified: Long = -1L
     private var lastAutoChosen: String? = null
+    private var currentImeOptions: Int = 0
+    private var pendingAutoSend: Runnable? = null
     @Volatile
     private var committedInCurrentInput: Boolean = false
 
@@ -73,6 +75,7 @@ class LightAutoInputMethodService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        cancelPendingAutoSend()
         try {
             unregisterReceiver(configReceiver)
         } catch (_: Exception) {
@@ -90,6 +93,7 @@ class LightAutoInputMethodService : InputMethodService() {
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         committedInCurrentInput = false
+        currentImeOptions = attribute?.imeOptions ?: 0
         if (!restarting && attribute != null && attribute.inputType != 0) {
             triggerAutoCommit(isRestarting = false, isPassword = isPasswordInput(attribute.inputType))
         }
@@ -158,6 +162,7 @@ class LightAutoInputMethodService : InputMethodService() {
         Trace.beginSection("LightAutoIME.onStartInputView")
         try {
             super.onStartInputView(info, restarting)
+            currentImeOptions = info?.imeOptions ?: currentImeOptions
             if (snapshot.autoReduceKeyboardRender) {
                 if (!committedInCurrentInput) {
                     triggerAutoCommit(isRestarting = restarting, isPassword = isPasswordInput(info?.inputType ?: 0))
@@ -201,6 +206,33 @@ class LightAutoInputMethodService : InputMethodService() {
         committedInCurrentInput = true
         lastAutoChosen = text
         currentInputConnection?.commitText(text, 1)
+        scheduleAutoSendIfEnabled(isPassword)
+    }
+
+    private fun cancelPendingAutoSend() {
+        pendingAutoSend?.let { mainHandler.removeCallbacks(it) }
+        pendingAutoSend = null
+    }
+
+    private fun scheduleAutoSendIfEnabled(isPassword: Boolean) {
+        cancelPendingAutoSend()
+        if (!snapshot.autoSendEnabled || isPassword) return
+        val delay = snapshot.autoSendDelayMs.coerceIn(0, 1000)
+        if (delay <= 0) {
+            ImfSendDispatcher.dispatchSend(currentInputConnection, currentImeOptions)
+        } else {
+            val r = Runnable {
+                pendingAutoSend = null
+                ImfSendDispatcher.dispatchSend(currentInputConnection, currentImeOptions)
+            }
+            pendingAutoSend = r
+            mainHandler.postDelayed(r, delay.toLong())
+        }
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        cancelPendingAutoSend()
+        super.onFinishInputView(finishingInput)
     }
 
     private fun isPasswordInput(inputType: Int): Boolean {

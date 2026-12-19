@@ -1,7 +1,7 @@
 package com.antigravity.ime.normal.ui.keyboard
 
 /**
- * Pure Kotlin layout & O(1) hit-tester for the 4-row QWERTY / ?123 Canvas keyboard.
+ * Pure Kotlin layout & O(1) hit-tester for the 4-row QWERTY / ?123 / =\< Canvas keyboard.
  * Zero View inflation, zero Measure/Layout overhead per key.
  */
 object QwertyHitTester {
@@ -11,6 +11,8 @@ object QwertyHitTester {
         SYMBOL,
         SHIFT,
         TO_SYMBOL_LAYER,
+        TO_SYMBOL_PAGE2,
+        TO_SYMBOL_PAGE1,
         TO_ALPHA_LAYER,
         BACKSPACE,
         SPACE,
@@ -26,8 +28,41 @@ object QwertyHitTester {
         val isAccent: Boolean = false
     )
 
-    fun buildRows(isJapanese: Boolean, isSymbolLayer: Boolean, isShifted: Boolean): List<List<KeyDef>> {
+    fun buildRows(
+        isJapanese: Boolean,
+        isSymbolLayer: Boolean,
+        isShifted: Boolean,
+        symbolPage: Int = 0,
+        isCapsLocked: Boolean = false
+    ): List<List<KeyDef>> {
+        val comma = if (isJapanese) "、" else ","
+        val period = if (isJapanese) "。" else "."
+
         if (isSymbolLayer) {
+            if (symbolPage == 1) {
+                return listOf(
+                    listOf("「", "」", "『", "』", "【", "】", "（", "）", "・", "ー").map {
+                        KeyDef(it, KeyAction.SYMBOL, weight = 1f)
+                    },
+                    listOf("=", "<", ">", "{", "}", "[", "]", "\\", "|", "^").map {
+                        KeyDef(it, KeyAction.SYMBOL, weight = 1f)
+                    },
+                    buildList {
+                        add(KeyDef("123", KeyAction.TO_SYMBOL_PAGE1, weight = 1.2f, isFunction = true))
+                        listOf("%", "¥", "€", "£", "°", "…", "♪", "★").forEach {
+                            add(KeyDef(it, KeyAction.SYMBOL, weight = 1f))
+                        }
+                        add(KeyDef("⌫", KeyAction.BACKSPACE, weight = 1.3f, isFunction = true))
+                    },
+                    listOf(
+                        KeyDef("ABC", KeyAction.TO_ALPHA_LAYER, weight = 1.5f, isFunction = true),
+                        KeyDef(comma, KeyAction.SYMBOL, weight = 1.0f),
+                        KeyDef("Space", KeyAction.SPACE, weight = 4.5f),
+                        KeyDef(period, KeyAction.SYMBOL, weight = 1.0f),
+                        KeyDef("↵", KeyAction.ENTER, weight = 2.0f, isAccent = true)
+                    )
+                )
+            }
             return listOf(
                 listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0").map {
                     KeyDef(it, KeyAction.SYMBOL, weight = 1f)
@@ -36,26 +71,32 @@ object QwertyHitTester {
                     KeyDef(it, KeyAction.SYMBOL, weight = 1f)
                 },
                 buildList {
-                    listOf("*", "\"", "'", ":", ";", "!", "?", "~", "…").forEach {
+                    add(KeyDef("=\\<", KeyAction.TO_SYMBOL_PAGE2, weight = 1.2f, isFunction = true))
+                    listOf("*", "\"", "'", ":", ";", "!", "?", "~").forEach {
                         add(KeyDef(it, KeyAction.SYMBOL, weight = 1f))
                     }
                     add(KeyDef("⌫", KeyAction.BACKSPACE, weight = 1.3f, isFunction = true))
                 },
                 listOf(
                     KeyDef("ABC", KeyAction.TO_ALPHA_LAYER, weight = 1.5f, isFunction = true),
-                    KeyDef(",", KeyAction.SYMBOL, weight = 1.0f),
+                    KeyDef(comma, KeyAction.SYMBOL, weight = 1.0f),
                     KeyDef("Space", KeyAction.SPACE, weight = 4.5f),
-                    KeyDef(".", KeyAction.SYMBOL, weight = 1.0f),
+                    KeyDef(period, KeyAction.SYMBOL, weight = 1.0f),
                     KeyDef("↵", KeyAction.ENTER, weight = 2.0f, isAccent = true)
                 )
             )
         }
 
-        val comma = if (isJapanese) "、" else ","
-        val period = if (isJapanese) "。" else "."
+        val upper = (isShifted || isCapsLocked) && !isJapanese
         fun c(raw: String): KeyDef {
-            val ch = if (isShifted && !isJapanese) raw[0].uppercaseChar() else raw[0]
+            val ch = if (upper) raw[0].uppercaseChar() else raw[0]
             return KeyDef(ch.toString(), KeyAction.CHAR, charCode = ch, weight = 1f)
+        }
+
+        val shiftLabel = when {
+            isCapsLocked && !isJapanese -> "⇪"
+            isShifted -> "⬆"
+            else -> "⇧"
         }
 
         return listOf(
@@ -69,7 +110,7 @@ object QwertyHitTester {
                 }
             },
             buildList {
-                add(KeyDef(if (isShifted) "⬆" else "⇧", KeyAction.SHIFT, weight = 1.4f, isFunction = true))
+                add(KeyDef(shiftLabel, KeyAction.SHIFT, weight = 1.4f, isFunction = true))
                 listOf("z", "x", "c", "v", "b", "n", "m").forEach { add(c(it)) }
                 add(KeyDef("⌫", KeyAction.BACKSPACE, weight = 1.6f, isFunction = true))
             },
@@ -84,7 +125,7 @@ object QwertyHitTester {
     }
 
     /**
-     * Resolves a touch coordinate (x, y) into (rowIdx, colIdx) inside the 4-row layout.
+     * Resolves a touch coordinate (x, y) into a KeyDef inside the 4-row layout.
      */
     fun resolveKey(x: Float, y: Float, width: Int, height: Int, rows: List<List<KeyDef>>): KeyDef? {
         if (width <= 0 || height <= 0 || rows.isEmpty()) return null

@@ -8,9 +8,12 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.Trace
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import kotlin.math.abs
 
 /**
  * Single Canvas-rendered 4-row QWERTY / ?123 keyboard View (zero child Views).
@@ -30,6 +33,8 @@ class MozcQwertyView(
         fun onBackspace()
         fun onSpace()
         fun onEnter()
+        fun onMoveCursor(delta: Int)
+        fun onDeleteWord()
     }
 
     private data class DrawnKey(
@@ -38,7 +43,19 @@ class MozcQwertyView(
     )
 
     private var isSymbolLayer = false
+    private var symbolPage = 0
     private var isShifted = false
+    private var isCapsLocked = false
+    private var lastShiftDownMs = 0L
+
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var spacePointerId = -1
+    private var spaceDownX = 0f
+    private var spaceLastStepX = 0f
+    private var spaceMoved = false
+    private var bsPointerId = -1
+    private var bsDownX = 0f
+    private var bsSwipedLeft = false
     private var isJapanese = true
     private var darkBg = true
     private var keyAlphaPercent = 78
@@ -179,7 +196,7 @@ class MozcQwertyView(
     }
 
     private fun rebuildModel() {
-        rows = QwertyHitTester.buildRows(isJapanese, isSymbolLayer, isShifted)
+        rows = QwertyHitTester.buildRows(isJapanese, isSymbolLayer, isShifted, symbolPage, isCapsLocked)
     }
 
     private fun layoutKeys(w: Int, h: Int) {
@@ -262,54 +279,139 @@ class MozcQwertyView(
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
             val idx = event.actionIndex
-            val key = QwertyHitTester.resolveKey(event.getX(idx), event.getY(idx), width, height, rows)
+            val pointerId = event.getPointerId(idx)
+            val x = event.getX(idx)
+            val y = event.getY(idx)
+            val key = QwertyHitTester.resolveKey(x, y, width, height, rows)
                 ?: return true
+            if (key.action == QwertyHitTester.KeyAction.SPACE) {
+                spacePointerId = pointerId
+                spaceDownX = x
+                spaceLastStepX = x
+                spaceMoved = false
+                return true
+            }
+            if (key.action == QwertyHitTester.KeyAction.BACKSPACE) {
+                bsPointerId = pointerId
+                bsDownX = x
+                bsSwipedLeft = false
+            }
             dispatchKey(key)
+            return true
+        }
+        if (action == MotionEvent.ACTION_MOVE) {
+            if (spacePointerId != -1) {
+                val pIdx = event.findPointerIndex(spacePointerId)
+                if (pIdx >= 0) {
+                    val x = event.getX(pIdx)
+                    if (!spaceMoved && abs(x - spaceDownX) > touchSlop) {
+                        spaceMoved = true
+                        spaceLastStepX = x
+                    }
+                    if (spaceMoved) {
+                        val stepPx = dp(14).toFloat()
+                        val diff = x - spaceLastStepX
+                        val steps = (diff / stepPx).toInt()
+                        if (steps != 0) {
+                            callbacks.onMoveCursor(steps)
+                            spaceLastStepX += steps * stepPx
+                        }
+                    }
+                }
+            }
+            if (bsPointerId != -1 && !bsSwipedLeft) {
+                val pIdx = event.findPointerIndex(bsPointerId)
+                if (pIdx >= 0) {
+                    val x = event.getX(pIdx)
+                    if (bsDownX - x > dp(36)) {
+                        bsSwipedLeft = true
+                        stopBackspaceRepeat()
+                        callbacks.onDeleteWord()
+                    }
+                }
+            }
             return true
         }
         if (action == MotionEvent.ACTION_UP ||
             action == MotionEvent.ACTION_POINTER_UP ||
             action == MotionEvent.ACTION_CANCEL
         ) {
-            stopBackspaceRepeat()
+            val pointerId = event.getPointerId(event.actionIndex)
+            if (pointerId == spacePointerId || action == MotionEvent.ACTION_CANCEL) {
+                if (action != MotionEvent.ACTION_CANCEL && !spaceMoved) {
+                    callbacks.onSpace()
+                }
+                spacePointerId = -1
+                spaceMoved = false
+            }
+            if (pointerId == bsPointerId || action == MotionEvent.ACTION_CANCEL) {
+                stopBackspaceRepeat()
+                bsPointerId = -1
+                bsSwipedLeft = false
+            }
             return true
         }
-        return action == MotionEvent.ACTION_MOVE
+        return false
+    }
+
+    private fun refreshLayer() {
+        rebuildModel()
+        layoutKeys(width, height)
+        if (ultraFastRender) rebuildBakedBitmap(width, height)
+        invalidate()
     }
 
     private fun dispatchKey(key: QwertyHitTester.KeyDef) {
         when (key.action) {
             QwertyHitTester.KeyAction.CHAR -> {
                 callbacks.onCharKey(key.charCode)
-                if (isShifted && !isJapanese) {
+                if (isShifted && !isCapsLocked && !isJapanese) {
                     isShifted = false
-                    rebuildModel()
-                    layoutKeys(width, height)
-                    if (ultraFastRender) rebuildBakedBitmap(width, height)
-                    invalidate()
+                    refreshLayer()
                 }
             }
             QwertyHitTester.KeyAction.SYMBOL -> callbacks.onDirectSymbol(key.label)
             QwertyHitTester.KeyAction.SHIFT -> {
-                isShifted = !isShifted
-                rebuildModel()
-                layoutKeys(width, height)
-                if (ultraFastRender) rebuildBakedBitmap(width, height)
-                invalidate()
+                val now = SystemClock.uptimeMillis()
+                if (!isJapanese) {
+                    when {
+                        isCapsLocked -> {
+                            isCapsLocked = false
+                            isShifted = false
+                        }
+                        isShifted && (now - lastShiftDownMs) <= 350L -> {
+                            isCapsLocked = true
+                            isShifted = true
+                        }
+                        else -> {
+                            isShifted = !isShifted
+                        }
+                    }
+                    lastShiftDownMs = now
+                } else {
+                    isShifted = !isShifted
+                }
+                refreshLayer()
             }
             QwertyHitTester.KeyAction.TO_SYMBOL_LAYER -> {
                 isSymbolLayer = true
-                rebuildModel()
-                layoutKeys(width, height)
-                if (ultraFastRender) rebuildBakedBitmap(width, height)
-                invalidate()
+                symbolPage = 0
+                refreshLayer()
+            }
+            QwertyHitTester.KeyAction.TO_SYMBOL_PAGE2 -> {
+                isSymbolLayer = true
+                symbolPage = 1
+                refreshLayer()
+            }
+            QwertyHitTester.KeyAction.TO_SYMBOL_PAGE1 -> {
+                isSymbolLayer = true
+                symbolPage = 0
+                refreshLayer()
             }
             QwertyHitTester.KeyAction.TO_ALPHA_LAYER -> {
                 isSymbolLayer = false
-                rebuildModel()
-                layoutKeys(width, height)
-                if (ultraFastRender) rebuildBakedBitmap(width, height)
-                invalidate()
+                symbolPage = 0
+                refreshLayer()
             }
             QwertyHitTester.KeyAction.BACKSPACE -> {
                 callbacks.onBackspace()

@@ -19,7 +19,9 @@ data class LightSnapshot(
     val perKeyTexts: List<String>,
     val autoInputRandomMode: Boolean = false,
     val autoRandomCandidates: List<String> = emptyList(),
-    val autoReduceKeyboardRender: Boolean = false
+    val autoReduceKeyboardRender: Boolean = false,
+    val autoSendEnabled: Boolean = false,
+    val autoSendDelayMs: Int = 0
 )
 
 /**
@@ -57,7 +59,9 @@ class LightPrefs(context: Context) {
             perKeyTexts: List<String>,
             autoInputRandomMode: Boolean = false,
             autoRandomCandidates: List<String> = emptyList(),
-            autoReduceKeyboardRender: Boolean = false
+            autoReduceKeyboardRender: Boolean = false,
+            autoSendEnabled: Boolean = false,
+            autoSendDelayMs: Int = 0
         ): String {
             val root = JSONObject()
             root.put("selectedSlot", selectedSlot.coerceIn(0, SLOT_COUNT - 1))
@@ -67,6 +71,8 @@ class LightPrefs(context: Context) {
             root.put("bottomOffsetDp", bottomOffsetDp.coerceIn(0, 120))
             root.put("autoInputRandomMode", autoInputRandomMode)
             root.put("autoReduceKeyboardRender", autoReduceKeyboardRender)
+            root.put("autoSendEnabled", autoSendEnabled)
+            root.put("autoSendDelayMs", autoSendDelayMs.coerceIn(0, 1000))
             val autoArr = JSONArray()
             for (line in autoRandomCandidates) {
                 if (line.isNotEmpty()) autoArr.put(clampText(line))
@@ -109,7 +115,9 @@ class LightPrefs(context: Context) {
                 perKeyTexts = perKey,
                 autoInputRandomMode = root.optBoolean("autoInputRandomMode", false),
                 autoRandomCandidates = autoCands,
-                autoReduceKeyboardRender = root.optBoolean("autoReduceKeyboardRender", false)
+                autoReduceKeyboardRender = root.optBoolean("autoReduceKeyboardRender", false),
+                autoSendEnabled = root.optBoolean("autoSendEnabled", false),
+                autoSendDelayMs = root.optInt("autoSendDelayMs", 0).coerceIn(0, 1000)
             )
         }
     }
@@ -234,6 +242,14 @@ class LightPrefs(context: Context) {
     fun getAutoReduceKeyboardRender(): Boolean = readRoot().optBoolean("autoReduceKeyboardRender", false)
 
     fun setAutoReduceKeyboardRender(enabled: Boolean) = mutate { it.put("autoReduceKeyboardRender", enabled) }
+
+    fun getAutoSendEnabled(): Boolean = readRoot().optBoolean("autoSendEnabled", false)
+
+    fun setAutoSendEnabled(enabled: Boolean) = mutate { it.put("autoSendEnabled", enabled) }
+
+    fun getAutoSendDelayMs(): Int = readRoot().optInt("autoSendDelayMs", 0).coerceIn(0, 1000)
+
+    fun setAutoSendDelayMs(delayMs: Int) = mutate { it.put("autoSendDelayMs", delayMs.coerceIn(0, 1000)) }
 
     fun getAutoRandomCandidates(): List<String> {
         val arr = readRoot().optJSONArray("autoRandomCandidates") ?: return emptyList()

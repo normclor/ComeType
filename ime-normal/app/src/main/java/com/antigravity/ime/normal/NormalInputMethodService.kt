@@ -11,6 +11,7 @@ import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Trace
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -339,6 +340,22 @@ class NormalInputMethodService : InputMethodService() {
                 refreshClipboardBar()
                 refreshCandidateOverlay()
             }
+
+            override fun onEditCursorMove(delta: Int) {
+                moveCursor(delta)
+            }
+
+            override fun onEditCursorEdge(toEnd: Boolean) {
+                commitPendingComposing()
+                sendDownUpKeyEvents(if (toEnd) KeyEvent.KEYCODE_MOVE_END else KeyEvent.KEYCODE_MOVE_HOME)
+            }
+
+            override fun onEditAction(actionId: Int) {
+                if (actionId == android.R.id.paste) {
+                    commitPendingComposing()
+                }
+                currentInputConnection?.performContextMenuAction(actionId)
+            }
         })
 
         val keyArea = FrameLayout(this).apply {
@@ -438,6 +455,14 @@ class NormalInputMethodService : InputMethodService() {
 
             override fun onEnter() {
                 handleEnter()
+            }
+
+            override fun onMoveCursor(delta: Int) {
+                moveCursor(delta)
+            }
+
+            override fun onDeleteWord() {
+                deleteWordBackward()
             }
         })
         val container = keyAreaContainer
@@ -1112,6 +1137,50 @@ class NormalInputMethodService : InputMethodService() {
             toolbarView?.setUndoEnabled(true)
         } catch (_: Exception) {
         }
+    }
+
+    private fun moveCursor(delta: Int) {
+        if (delta == 0) return
+        if (currentComposing.isNotEmpty()) {
+            commitPendingComposing()
+        }
+        val keyCode = if (delta < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+        val steps = kotlin.math.abs(delta).coerceAtMost(8)
+        repeat(steps) {
+            sendDownUpKeyEvents(keyCode)
+        }
+    }
+
+    private fun deleteWordBackward() {
+        if (currentComposing.isNotEmpty() && repository.isMozcInitialized) {
+            repository.mozcBackend.reset()
+            currentComposing = ""
+            currentCandidates = emptyList()
+            candidateIndex = 0
+            candidateExpanded = false
+            isZeroQueryMode = false
+            spaceConverted = false
+            currentInputConnection?.setComposingText("", 1)
+            refreshCandidateBar()
+            refreshCandidateOverlay()
+            return
+        }
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        if (before.isEmpty()) {
+            ic.deleteSurroundingText(1, 0)
+            return
+        }
+        var end = before.length
+        while (end > 0 && before[end - 1].isWhitespace()) end--
+        var start = end
+        while (start > 0) {
+            val c = before[start - 1]
+            if (c.isWhitespace() || c in "、。.,!?！？\n\r") break
+            start--
+        }
+        val delLen = (before.length - start).coerceAtLeast(1)
+        ic.deleteSurroundingText(delLen, 0)
     }
 
     private fun performUndo() {

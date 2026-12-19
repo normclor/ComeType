@@ -530,6 +530,46 @@ private fun BasicAndSpecialCharsTab(
                 }
             )
         }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text("自動送信（IMF 経由で送信シグナルを送る）", fontWeight = FontWeight.Bold)
+                Text(
+                    "自動入力の直後に InputConnection（IMF）経由で送信アクション（IME_ACTION_SEND / Enter）を自動送信します",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Switch(
+                checked = snap.autoSendEnabled,
+                onCheckedChange = {
+                    prefs.setAutoSendEnabled(it)
+                    onPrefsChanged()
+                }
+            )
+        }
+        if (snap.autoSendEnabled) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf(0 to "0ms（最速）", 50 to "50ms", 100 to "100ms", 200 to "200ms").forEach { (ms, label) ->
+                    if (snap.autoSendDelayMs == ms) {
+                        Button(onClick = {
+                            prefs.setAutoSendDelayMs(ms)
+                            onPrefsChanged()
+                        }) { Text(label, fontSize = 12.sp) }
+                    } else {
+                        OutlinedButton(onClick = {
+                            prefs.setAutoSendDelayMs(ms)
+                            onPrefsChanged()
+                        }) { Text(label, fontSize = 12.sp) }
+                    }
+                }
+            }
+        }
 
         HorizontalDivider()
         Text("入力テスト欄 (${testText.length} 文字)", style = MaterialTheme.typography.titleMedium)

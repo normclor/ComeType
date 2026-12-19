@@ -17,10 +17,3 @@ keystore/
 *.keystore
 dist/
 site/
-
-# Agent / internal specs (keep local only)
-SPEC.md
-AGENTS.md
-CLAUDE.md
-GEMINI.md
-

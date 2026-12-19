@@ -663,4 +663,66 @@ class NormalImeCoreTest {
         assertEquals(1, skkCnt)
         assertEquals("東京", skkOut[0].second)
     }
+
+    @Test
+    fun imfSendDispatcherAutoSendPrefsAndEnhancedQwertyLayoutWork() {
+        // 1. ImfSendDispatcher.resolveSendAction
+        val sendOpt = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+        val goOpt = android.view.inputmethod.EditorInfo.IME_ACTION_GO
+        val searchOpt = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+        val doneOpt = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+        val noEnterOpt = sendOpt or android.view.inputmethod.EditorInfo.IME_FLAG_NO_ENTER_ACTION
+        assertEquals(sendOpt, com.antigravity.ime.normal.core.ImfSendDispatcher.resolveSendAction(sendOpt))
+        assertEquals(goOpt, com.antigravity.ime.normal.core.ImfSendDispatcher.resolveSendAction(goOpt))
+        assertEquals(searchOpt, com.antigravity.ime.normal.core.ImfSendDispatcher.resolveSendAction(searchOpt))
+        assertEquals(doneOpt, com.antigravity.ime.normal.core.ImfSendDispatcher.resolveSendAction(doneOpt))
+        assertEquals(sendOpt, com.antigravity.ime.normal.core.ImfSendDispatcher.resolveSendAction(noEnterOpt))
+        assertEquals(sendOpt, com.antigravity.ime.normal.core.ImfSendDispatcher.resolveSendAction(android.view.inputmethod.EditorInfo.IME_ACTION_NONE))
+
+        // 2. NormalPrefs autoSendEnabled / autoSendDelayMs round-trip
+        val updated = NormalPrefsSnapshot(
+            lastImeMode = ImeMode.GRID,
+            lastMozcJapanese = true,
+            key1Mode = Key1Mode.FIXED,
+            fixedItemId = -1L,
+            avoidConsecutiveDuplicate = false,
+            newlinePresetId = SpecialCharConfig.NewlinePreset.U2029.id,
+            customNewlineSpec = "\\u2029",
+            whitespacePresetId = SpecialCharConfig.WhitespacePreset.SPACE_ZWNJ.id,
+            customWhitespaceSpec = "\\u0020\\u200C",
+            allowSearchAction = false,
+            learningEnabled = true,
+            backgroundType = BackgroundType.DARK,
+            backgroundMediaPath = null,
+            keyAlphaPercent = 78,
+            heightPortraitDp = 250,
+            heightLandscapeDp = 170,
+            autoSendEnabled = true,
+            autoSendDelayMs = 100
+        )
+        val restored = NormalPrefs.deserializeSnapshot(NormalPrefs.serializeSnapshot(updated))
+        assertEquals(true, restored.autoSendEnabled)
+        assertEquals(100, restored.autoSendDelayMs)
+
+        // 3. QwertyHitTester symbol page 2 and Caps Lock
+        val sym2 = com.antigravity.ime.normal.ui.keyboard.QwertyHitTester.buildRows(
+            isJapanese = true,
+            isSymbolLayer = true,
+            isShifted = false,
+            symbolPage = 1
+        )
+        assertTrue(sym2[0].any { it.label == "「" } && sym2[0].any { it.label == "」" })
+        assertTrue(sym2[1].any { it.label == "=" } && sym2[1].any { it.label == "<" })
+        assertTrue(sym2[2].any { it.label == "123" })
+
+        val caps = com.antigravity.ime.normal.ui.keyboard.QwertyHitTester.buildRows(
+            isJapanese = false,
+            isSymbolLayer = false,
+            isShifted = true,
+            symbolPage = 0,
+            isCapsLocked = true
+        )
+        assertEquals("⇪", caps[2].first().label)
+        assertEquals("Q", caps[0].first().label)
+    }
 }

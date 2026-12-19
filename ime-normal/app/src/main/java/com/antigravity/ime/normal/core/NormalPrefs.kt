@@ -108,7 +108,9 @@ data class NormalPrefsSnapshot(
     val profiles: List<KeyboardProfile> = emptyList(),
     val clipboardHistoryEnabled: Boolean = true,
     val appIconId: String = AppIconPreset.DEFAULT.id,
-    val autoReduceKeyboardRender: Boolean = false
+    val autoReduceKeyboardRender: Boolean = false,
+    val autoSendEnabled: Boolean = false,
+    val autoSendDelayMs: Int = 0
 ) {
     val activeProfileName: String
         get() = profiles.firstOrNull { it.id == activeProfileId }?.name ?: "デフォルト"
@@ -164,6 +166,8 @@ class NormalPrefs(context: Context) {
         private const val KEY_CLIPBOARD_ENABLED = "clipboard_history_enabled"
         private const val KEY_APP_ICON_ID = "app_icon_id"
         private const val KEY_AUTO_REDUCE_RENDER = "auto_reduce_keyboard_render"
+        private const val KEY_AUTO_SEND_ENABLED = "autoSendEnabled"
+        private const val KEY_AUTO_SEND_DELAY_MS = "autoSendDelayMs"
         const val MAX_PROFILES = 10
         private fun perKeySlot(cellIndex: Int): String = "per_key_text_$cellIndex"
 
@@ -336,6 +340,8 @@ class NormalPrefs(context: Context) {
             root.put(KEY_CLIPBOARD_ENABLED, s.clipboardHistoryEnabled)
             root.put(KEY_APP_ICON_ID, s.appIconId)
             root.put(KEY_AUTO_REDUCE_RENDER, s.autoReduceKeyboardRender)
+            root.put(KEY_AUTO_SEND_ENABLED, s.autoSendEnabled)
+            root.put(KEY_AUTO_SEND_DELAY_MS, s.autoSendDelayMs.coerceIn(0, 1000))
             return root.toString()
         }
 
@@ -393,7 +399,9 @@ class NormalPrefs(context: Context) {
                 sudachiFullEntryCount = root.optInt(KEY_SUDACHI_FULL_COUNT, 0).coerceAtLeast(0),
                 clipboardHistoryEnabled = root.optBoolean(KEY_CLIPBOARD_ENABLED, true),
                 appIconId = AppIconPreset.fromId(root.optString(KEY_APP_ICON_ID, AppIconPreset.DEFAULT.id)).id,
-                autoReduceKeyboardRender = root.optBoolean(KEY_AUTO_REDUCE_RENDER, false)
+                autoReduceKeyboardRender = root.optBoolean(KEY_AUTO_REDUCE_RENDER, false),
+                autoSendEnabled = root.optBoolean(KEY_AUTO_SEND_ENABLED, false),
+                autoSendDelayMs = root.optInt(KEY_AUTO_SEND_DELAY_MS, 0).coerceIn(0, 1000)
             )
             val profArr = root.optJSONArray(KEY_PROFILES)
             val loadedProfiles = if (profArr != null && profArr.length() > 0) {
@@ -527,6 +535,12 @@ class NormalPrefs(context: Context) {
     }
     fun setAutoReduceKeyboardRender(enabled: Boolean) = mutate(syncActiveProfile = false) {
         it.copy(autoReduceKeyboardRender = enabled)
+    }
+    fun setAutoSendEnabled(enabled: Boolean) = mutate(syncActiveProfile = false) {
+        it.copy(autoSendEnabled = enabled)
+    }
+    fun setAutoSendDelayMs(delayMs: Int) = mutate(syncActiveProfile = false) {
+        it.copy(autoSendDelayMs = delayMs.coerceIn(0, 1000))
     }
 
     fun getPerKeyText(cellIndex: Int): String {
