@@ -64,6 +64,7 @@ public:
     bool isLearningEnabled() const { return learningEnabled_; }
 
     void clearHistory();
+    void removeHistoryEntry(const std::string& reading, const std::string& word);
 
     static constexpr size_t MAX_SYSTEM_JP_ENTRIES = 1200000;
 

@@ -22,6 +22,7 @@ import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import com.antigravity.ime.normal.core.BackgroundType
 import com.antigravity.ime.normal.core.ClipboardHistoryStore
 import com.antigravity.ime.normal.core.EnterActionHandler
@@ -37,9 +38,12 @@ import com.antigravity.ime.normal.core.NormalPrefsSnapshot
 import com.antigravity.ime.normal.core.RandomSelector
 import com.antigravity.ime.normal.core.SpecialCharConfig
 import com.antigravity.ime.normal.core.UndoTracker
+import com.antigravity.ime.normal.data.EmojiCatalog
 import com.antigravity.ime.normal.data.ImeDataRepository
 import com.antigravity.ime.normal.mozc.MozcCompositionState
 import com.antigravity.ime.normal.ui.keyboard.BackgroundMediaLayer
+import com.antigravity.ime.normal.ui.keyboard.Flick12KeyLayout
+import com.antigravity.ime.normal.ui.keyboard.Flick12KeyView
 import com.antigravity.ime.normal.ui.keyboard.MozcQwertyView
 import com.antigravity.ime.normal.ui.keyboard.NormalGridView
 import com.antigravity.ime.normal.ui.keyboard.TopToolbarView
@@ -71,16 +75,25 @@ class NormalInputMethodService : InputMethodService() {
     private var isZeroQueryMode: Boolean = false
     private var clipboardExpanded: Boolean = false
     private var clipboardBarVisible: Boolean = false
+    private var emojiPickerVisible: Boolean = false
+    private var selectedEmojiCatIdx: Int = 0
+    private var flickSymbolOverride: Boolean = false
+    private var lastEnSpaceTimeMs: Long = 0L
     private var lastKey1Chosen: String? = null
     private var lastKey2Chosen: String? = null
     private var currentImeOptions: Int = 0
 
     private var rootContainer: FrameLayout? = null
+    private var oneHandedRow: LinearLayout? = null
+    private var mainColumn: LinearLayout? = null
+    private var oneHandedRailLeft: LinearLayout? = null
+    private var oneHandedRailRight: LinearLayout? = null
     private var bgLayer: BackgroundMediaLayer? = null
     private var toolbarView: TopToolbarView? = null
     private var keyAreaContainer: FrameLayout? = null
     private var gridView: NormalGridView? = null
     private var mozcView: MozcQwertyView? = null
+    private var flickView: Flick12KeyView? = null
     private var expandedCandidateOverlay: ScrollView? = null
     private var bottomSpacerView: View? = null
     private var lastNavBarBottomPx: Int = 0
@@ -282,7 +295,12 @@ class NormalInputMethodService : InputMethodService() {
                 commitCandidateAt(index)
             }
 
+            override fun onCandidateLongClicked(index: Int) {
+                removeCandidateFromHistory(index)
+            }
+
             override fun onToggleCandidateExpand() {
+                emojiPickerVisible = false
                 candidateExpanded = !candidateExpanded
                 refreshCandidateOverlay()
             }
@@ -309,6 +327,7 @@ class NormalInputMethodService : InputMethodService() {
 
             override fun onOpenClipboard() {
                 if (!(snap?.clipboardHistoryEnabled ?: true)) return
+                emojiPickerVisible = false
                 clipboardBarVisible = !clipboardBarVisible
                 if (clipboardBarVisible) {
                     refreshClipboardBar()
@@ -317,6 +336,14 @@ class NormalInputMethodService : InputMethodService() {
                     toolbarView?.hideClipboardBar()
                     refreshCandidateOverlay()
                 }
+            }
+
+            override fun onOpenEmojiPicker() {
+                clipboardBarVisible = false
+                clipboardExpanded = false
+                candidateExpanded = false
+                emojiPickerVisible = !emojiPickerVisible
+                refreshCandidateOverlay()
             }
 
             override fun onClipboardPaste(text: String) {
@@ -392,7 +419,23 @@ class NormalInputMethodService : InputMethodService() {
                 bg.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h)
             }
         }
-        root.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val ohRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutTransition = null
+            isSoundEffectsEnabled = false
+            isHapticFeedbackEnabled = false
+        }
+        val railL = buildOneHandedRail()
+        val railR = buildOneHandedRail()
+        ohRow.addView(railL, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0f))
+        ohRow.addView(column, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        ohRow.addView(railR, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0f))
+        root.addView(ohRow, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        oneHandedRow = ohRow
+        mainColumn = column
+        oneHandedRailLeft = railL
+        oneHandedRailRight = railR
 
         root.setOnApplyWindowInsetsListener { _, insets ->
             val navBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -478,6 +521,136 @@ class NormalInputMethodService : InputMethodService() {
         }
         mozcView = mozc
         return mozc
+    }
+
+    private fun ensureFlickView(): Flick12KeyView {
+        flickView?.let { return it }
+        val flick = Flick12KeyView(this, object : Flick12KeyView.Callbacks {
+            override fun onFlickCommit(text: String) {
+                if (activeFieldOverride == FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE || !repository.isMozcInitialized) {
+                    isZeroQueryMode = false
+                    commitAndTrack(text)
+                    return
+                }
+                isZeroQueryMode = false
+                spaceConverted = false
+                val st = repository.mozcBackend.inputText(text)
+                applyMozcState(st)
+            }
+
+            override fun onToggleDakutenSmall() {
+                toggleLastKanaDakutenSmall()
+            }
+
+            override fun onBackspace() {
+                handleBackspace()
+            }
+
+            override fun onDeleteWord() {
+                deleteWordBackward()
+            }
+
+            override fun onSpace() {
+                handleSpace()
+            }
+
+            override fun onEnter() {
+                handleEnter()
+            }
+
+            override fun onMoveCursor(delta: Int) {
+                moveCursor(delta)
+            }
+
+            override fun onToggleLang() {
+                commitPendingComposing()
+                currentIsJapanese = !currentIsJapanese
+                flickSymbolOverride = false
+                prefs.setLastMozcJapanese(currentIsJapanese)
+                applyAllUiState()
+            }
+
+            override fun onSwitchToQwerty() {
+                commitPendingComposing()
+                flickSymbolOverride = false
+                prefs.setJpInputLayout("qwerty")
+                snap = prefs.snapshot()
+                applyAllUiState()
+            }
+
+            override fun onSwitchToSymbol() {
+                flickSymbolOverride = true
+                applyAllUiState()
+            }
+        })
+        val container = keyAreaContainer
+        val overlay = expandedCandidateOverlay
+        if (container != null) {
+            val lp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            val overlayIdx = if (overlay != null) container.indexOfChild(overlay) else -1
+            if (overlayIdx >= 0) container.addView(flick, overlayIdx, lp) else container.addView(flick, lp)
+        }
+        flickView = flick
+        return flick
+    }
+
+    private fun buildOneHandedRail(): LinearLayout {
+        val rail = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            isSoundEffectsEnabled = false
+            isHapticFeedbackEnabled = false
+        }
+        val flipBtn = TextView(this).apply {
+            text = "↔"
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(14), dp(4), dp(14))
+            isClickable = true
+            setOnClickListener {
+                val cur = (snap ?: prefs.snapshot()).oneHandedMode
+                val next = if (cur == "left") "right" else "left"
+                prefs.setOneHandedMode(next)
+                snap = prefs.snapshot()
+                applyAllUiState()
+            }
+        }
+        val expandBtn = TextView(this).apply {
+            text = "⤢"
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(14), dp(4), dp(14))
+            isClickable = true
+            setOnClickListener {
+                prefs.setOneHandedMode("off")
+                snap = prefs.snapshot()
+                applyAllUiState()
+            }
+        }
+        rail.addView(flipBtn)
+        rail.addView(expandBtn)
+        return rail
+    }
+
+    private fun toggleLastKanaDakutenSmall() {
+        if (currentComposing.isEmpty() || !repository.isMozcInitialized) return
+        val last = currentComposing.last()
+        val cycled = Flick12KeyLayout.cycleDakutenSmall(last) ?: return
+        repository.mozcBackend.backspace()
+        val st = repository.mozcBackend.inputText(cycled.toString())
+        applyMozcState(st)
+    }
+
+    private fun removeCandidateFromHistory(index: Int) {
+        val word = currentCandidates.getOrNull(index) ?: return
+        if (!repository.isMozcInitialized) return
+        repository.mozcBackend.removeHistoryEntry(currentComposing, word)
+        Toast.makeText(this, "学習から削除: $word", Toast.LENGTH_SHORT).show()
+        if (currentComposing.isNotEmpty()) {
+            val st = repository.mozcBackend.inputText("")
+            applyMozcState(st)
+        }
     }
 
     override fun onWindowShown() {
@@ -614,6 +787,7 @@ class NormalInputMethodService : InputMethodService() {
         if (effectiveMode == ImeMode.GRID) {
             gridView?.visibility = View.VISIBLE
             mozcView?.visibility = View.GONE
+            flickView?.visibility = View.GONE
             gridView?.applyAppearance(
                 rows = s.gridRows,
                 cols = s.gridCols,
@@ -625,16 +799,69 @@ class NormalInputMethodService : InputMethodService() {
             )
         } else {
             gridView?.visibility = View.GONE
-            val mozc = ensureMozcView()
-            mozc.visibility = View.VISIBLE
-            mozc.configure(
-                japanese = effectiveJapanese,
-                symbolLayer = forceSymbolLayer,
-                darkBackground = darkBg,
-                alphaPercent = s.keyAlphaPercent,
-                heightDp = heightDp,
-                ultraFast = ultraFast
-            )
+            val useFlick = effectiveJapanese && !forceSymbolLayer && !flickSymbolOverride && s.jpInputLayout == "flick12"
+            if (useFlick) {
+                mozcView?.visibility = View.GONE
+                val flick = ensureFlickView()
+                flick.visibility = View.VISIBLE
+                flick.configure(
+                    darkBg = darkBg,
+                    keyAlphaPercent = s.keyAlphaPercent,
+                    heightDp = heightDp,
+                    ultraFast = ultraFast
+                )
+            } else {
+                flickView?.visibility = View.GONE
+                val mozc = ensureMozcView()
+                mozc.visibility = View.VISIBLE
+                mozc.configure(
+                    japanese = effectiveJapanese,
+                    symbolLayer = forceSymbolLayer || flickSymbolOverride,
+                    darkBackground = darkBg,
+                    alphaPercent = s.keyAlphaPercent,
+                    heightDp = heightDp,
+                    ultraFast = ultraFast,
+                    numberRow = s.showNumberRow
+                )
+            }
+        }
+
+        // Apply One-Handed Mode layout weights
+        val col = mainColumn
+        val railL = oneHandedRailLeft
+        val railR = oneHandedRailRight
+        if (col != null && railL != null && railR != null) {
+            val oh = if (isLandscape) "off" else s.oneHandedMode
+            val textCol = if (darkBg) Color.WHITE else Color.rgb(20, 20, 24)
+            val railBg = if (darkBg) Color.argb(180, 20, 20, 26) else Color.argb(200, 230, 232, 238)
+            for (r in listOf(railL, railR)) {
+                r.setBackgroundColor(railBg)
+                for (i in 0 until r.childCount) (r.getChildAt(i) as? TextView)?.setTextColor(textCol)
+            }
+            when (oh) {
+                "left" -> {
+                    railL.visibility = View.GONE
+                    railR.visibility = View.VISIBLE
+                    (railL.layoutParams as LinearLayout.LayoutParams).weight = 0f
+                    (col.layoutParams as LinearLayout.LayoutParams).weight = 0.82f
+                    (railR.layoutParams as LinearLayout.LayoutParams).weight = 0.18f
+                }
+                "right" -> {
+                    railL.visibility = View.VISIBLE
+                    railR.visibility = View.GONE
+                    (railL.layoutParams as LinearLayout.LayoutParams).weight = 0.18f
+                    (col.layoutParams as LinearLayout.LayoutParams).weight = 0.82f
+                    (railR.layoutParams as LinearLayout.LayoutParams).weight = 0f
+                }
+                else -> {
+                    railL.visibility = View.GONE
+                    railR.visibility = View.GONE
+                    (railL.layoutParams as LinearLayout.LayoutParams).weight = 0f
+                    (col.layoutParams as LinearLayout.LayoutParams).weight = 1f
+                    (railR.layoutParams as LinearLayout.LayoutParams).weight = 0f
+                }
+            }
+            oneHandedRow?.requestLayout()
         }
 
         toolbarView?.updateToolbarState(
@@ -774,7 +1001,23 @@ class NormalInputMethodService : InputMethodService() {
             refreshCandidateBar()
             refreshCandidateOverlay()
         }
-        val ws = (snap ?: prefs.snapshot()).resolvedWhitespace
+        val s = snap ?: prefs.snapshot()
+        if (!currentIsJapanese && s.autoSpacePeriodEn) {
+            val now = android.os.SystemClock.uptimeMillis()
+            val ic = currentInputConnection
+            if (ic != null && (now - lastEnSpaceTimeMs) in 1..500L) {
+                val before = ic.getTextBeforeCursor(3, 0)?.toString().orEmpty()
+                if (before.length >= 2 && before.last() == ' ' && before[before.length - 2].isLetterOrDigit()) {
+                    ic.deleteSurroundingText(1, 0)
+                    commitAndTrack(". ")
+                    mozcView?.setShiftState(true)
+                    lastEnSpaceTimeMs = 0L
+                    return
+                }
+            }
+            lastEnSpaceTimeMs = now
+        }
+        val ws = s.resolvedWhitespace
         commitAndTrack(ws)
     }
 
@@ -1054,6 +1297,95 @@ class NormalInputMethodService : InputMethodService() {
             return
         }
 
+        if (emojiPickerVisible) {
+            overlay.setBackgroundColor(if (darkBg) Color.rgb(24, 24, 30) else Color.rgb(238, 240, 245))
+            val containerCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(6), dp(4), dp(6), dp(8))
+            }
+            val tabsRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(2), dp(2), dp(2), dp(6))
+            }
+            val activeBg = if (darkBg) Color.argb(95, 59, 130, 246) else Color.argb(60, 37, 99, 235)
+            EmojiCatalog.CATEGORIES.forEachIndexed { idx, cat ->
+                val tab = TextView(this).apply {
+                    text = cat.label
+                    textSize = 11f
+                    setTextColor(textColor)
+                    gravity = Gravity.CENTER
+                    setBackgroundColor(if (idx == selectedEmojiCatIdx) activeBg else cardBg)
+                    setPadding(dp(4), dp(6), dp(4), dp(6))
+                    isClickable = true
+                    setOnClickListener {
+                        selectedEmojiCatIdx = idx
+                        refreshCandidateOverlay()
+                    }
+                }
+                val tlp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(2), 0, dp(2), 0)
+                }
+                tabsRow.addView(tab, tlp)
+            }
+            val closeBtn = TextView(this).apply {
+                text = "✕"
+                textSize = 13f
+                setTextColor(textColor)
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                isClickable = true
+                setOnClickListener {
+                    emojiPickerVisible = false
+                    refreshCandidateOverlay()
+                }
+            }
+            tabsRow.addView(closeBtn)
+            containerCol.addView(tabsRow)
+
+            val cat = EmojiCatalog.CATEGORIES.getOrElse(selectedEmojiCatIdx) { EmojiCatalog.CATEGORIES.first() }
+            val emojis = if (cat.id == "recent") {
+                val rec = (snap ?: prefs.snapshot()).recentEmojis
+                (rec + cat.emojis.filter { it !in rec }).take(28)
+            } else {
+                cat.emojis
+            }
+            val grid = GridLayout(this).apply {
+                columnCount = 7
+            }
+            for (em in emojis) {
+                val tv = TextView(this).apply {
+                    text = em
+                    textSize = 22f
+                    gravity = Gravity.CENTER
+                    setPadding(dp(2), dp(8), dp(2), dp(8))
+                    isSoundEffectsEnabled = false
+                    isHapticFeedbackEnabled = false
+                    isClickable = true
+                    setOnClickListener {
+                        commitPendingComposing()
+                        commitAndTrack(em)
+                        serviceScope.launch {
+                            prefs.recordRecentEmoji(em)
+                            snap = prefs.snapshot()
+                        }
+                    }
+                }
+                val lp = GridLayout.LayoutParams().apply {
+                    width = 0
+                    height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                }
+                grid.addView(tv, lp)
+            }
+            containerCol.addView(grid, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            overlay.removeAllViews()
+            overlay.addView(containerCol, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            overlay.visibility = View.VISIBLE
+            overlay.scrollTo(0, 0)
+            return
+        }
+
         if (!candidateExpanded || currentCandidates.isEmpty()) {
             overlay.visibility = View.GONE
             overlay.removeAllViews()
@@ -1111,8 +1443,13 @@ class NormalInputMethodService : InputMethodService() {
                 isSoundEffectsEnabled = false
                 isHapticFeedbackEnabled = false
                 isClickable = true
+                isLongClickable = true
                 setOnClickListener {
                     commitCandidateAt(idx)
+                }
+                setOnLongClickListener {
+                    removeCandidateFromHistory(idx)
+                    true
                 }
             }
             val lp = GridLayout.LayoutParams().apply {

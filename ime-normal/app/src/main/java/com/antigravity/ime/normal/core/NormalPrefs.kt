@@ -110,7 +110,15 @@ data class NormalPrefsSnapshot(
     val appIconId: String = AppIconPreset.DEFAULT.id,
     val autoReduceKeyboardRender: Boolean = false,
     val autoSendEnabled: Boolean = false,
-    val autoSendDelayMs: Int = 0
+    val autoSendDelayMs: Int = 0,
+    val autoSendFilterMode: AutoSendFilterMode = AutoSendFilterMode.ALL,
+    val autoSendFilterPackages: List<String> = emptyList(),
+    val lastAutoPackageName: String = "",
+    val jpInputLayout: String = "qwerty",
+    val showNumberRow: Boolean = true,
+    val oneHandedMode: String = "off",
+    val autoSpacePeriodEn: Boolean = true,
+    val recentEmojis: List<String> = emptyList()
 ) {
     val activeProfileName: String
         get() = profiles.firstOrNull { it.id == activeProfileId }?.name ?: "デフォルト"
@@ -168,6 +176,14 @@ class NormalPrefs(context: Context) {
         private const val KEY_AUTO_REDUCE_RENDER = "auto_reduce_keyboard_render"
         private const val KEY_AUTO_SEND_ENABLED = "autoSendEnabled"
         private const val KEY_AUTO_SEND_DELAY_MS = "autoSendDelayMs"
+        private const val KEY_AUTO_SEND_FILTER_MODE = "autoSendFilterMode"
+        private const val KEY_AUTO_SEND_FILTER_PKGS = "autoSendFilterPackages"
+        private const val KEY_LAST_AUTO_PKG = "lastAutoPackageName"
+        private const val KEY_JP_INPUT_LAYOUT = "jpInputLayout"
+        private const val KEY_SHOW_NUMBER_ROW = "showNumberRow"
+        private const val KEY_ONE_HANDED_MODE = "oneHandedMode"
+        private const val KEY_AUTO_SPACE_PERIOD_EN = "autoSpacePeriodEn"
+        private const val KEY_RECENT_EMOJIS = "recentEmojis"
         const val MAX_PROFILES = 10
         private fun perKeySlot(cellIndex: Int): String = "per_key_text_$cellIndex"
 
@@ -342,6 +358,18 @@ class NormalPrefs(context: Context) {
             root.put(KEY_AUTO_REDUCE_RENDER, s.autoReduceKeyboardRender)
             root.put(KEY_AUTO_SEND_ENABLED, s.autoSendEnabled)
             root.put(KEY_AUTO_SEND_DELAY_MS, s.autoSendDelayMs.coerceIn(0, 1000))
+            root.put(KEY_AUTO_SEND_FILTER_MODE, s.autoSendFilterMode.id)
+            val pkgArr = JSONArray()
+            for (p in AutoSendAppFilter.normalizePackages(s.autoSendFilterPackages)) pkgArr.put(p)
+            root.put(KEY_AUTO_SEND_FILTER_PKGS, pkgArr)
+            root.put(KEY_LAST_AUTO_PKG, s.lastAutoPackageName)
+            root.put(KEY_JP_INPUT_LAYOUT, if (s.jpInputLayout == "flick12") "flick12" else "qwerty")
+            root.put(KEY_SHOW_NUMBER_ROW, s.showNumberRow)
+            root.put(KEY_ONE_HANDED_MODE, if (s.oneHandedMode == "left" || s.oneHandedMode == "right") s.oneHandedMode else "off")
+            root.put(KEY_AUTO_SPACE_PERIOD_EN, s.autoSpacePeriodEn)
+            val emArr = JSONArray()
+            for (e in s.recentEmojis.take(28)) emArr.put(e)
+            root.put(KEY_RECENT_EMOJIS, emArr)
             return root.toString()
         }
 
@@ -401,7 +429,19 @@ class NormalPrefs(context: Context) {
                 appIconId = AppIconPreset.fromId(root.optString(KEY_APP_ICON_ID, AppIconPreset.DEFAULT.id)).id,
                 autoReduceKeyboardRender = root.optBoolean(KEY_AUTO_REDUCE_RENDER, false),
                 autoSendEnabled = root.optBoolean(KEY_AUTO_SEND_ENABLED, false),
-                autoSendDelayMs = root.optInt(KEY_AUTO_SEND_DELAY_MS, 0).coerceIn(0, 1000)
+                autoSendDelayMs = root.optInt(KEY_AUTO_SEND_DELAY_MS, 0).coerceIn(0, 1000),
+                autoSendFilterMode = AutoSendFilterMode.fromId(root.optString(KEY_AUTO_SEND_FILTER_MODE, AutoSendFilterMode.ALL.id)),
+                autoSendFilterPackages = root.optJSONArray(KEY_AUTO_SEND_FILTER_PKGS)?.let { arr ->
+                    AutoSendAppFilter.normalizePackages((0 until arr.length()).map { arr.optString(it, "") })
+                } ?: emptyList(),
+                lastAutoPackageName = root.optString(KEY_LAST_AUTO_PKG, ""),
+                jpInputLayout = if (root.optString(KEY_JP_INPUT_LAYOUT, "qwerty") == "flick12") "flick12" else "qwerty",
+                showNumberRow = root.optBoolean(KEY_SHOW_NUMBER_ROW, true),
+                oneHandedMode = root.optString(KEY_ONE_HANDED_MODE, "off").let { if (it == "left" || it == "right") it else "off" },
+                autoSpacePeriodEn = root.optBoolean(KEY_AUTO_SPACE_PERIOD_EN, true),
+                recentEmojis = root.optJSONArray(KEY_RECENT_EMOJIS)?.let { arr ->
+                    (0 until arr.length()).mapNotNull { arr.optString(it, "").takeIf(String::isNotEmpty) }.take(28)
+                } ?: emptyList()
             )
             val profArr = root.optJSONArray(KEY_PROFILES)
             val loadedProfiles = if (profArr != null && profArr.length() > 0) {
@@ -541,6 +581,32 @@ class NormalPrefs(context: Context) {
     }
     fun setAutoSendDelayMs(delayMs: Int) = mutate(syncActiveProfile = false) {
         it.copy(autoSendDelayMs = delayMs.coerceIn(0, 1000))
+    }
+    fun setAutoSendFilterMode(mode: AutoSendFilterMode) = mutate(syncActiveProfile = false) {
+        it.copy(autoSendFilterMode = mode)
+    }
+    fun setAutoSendFilterPackages(packages: List<String>) = mutate(syncActiveProfile = false) {
+        it.copy(autoSendFilterPackages = AutoSendAppFilter.normalizePackages(packages))
+    }
+    fun setLastAutoPackageName(pkg: String) = mutate(broadcast = false, syncActiveProfile = false) {
+        it.copy(lastAutoPackageName = pkg.trim())
+    }
+    fun setJpInputLayout(layout: String) = mutate(syncActiveProfile = false) {
+        it.copy(jpInputLayout = if (layout == "flick12") "flick12" else "qwerty")
+    }
+    fun setShowNumberRow(show: Boolean) = mutate(syncActiveProfile = false) {
+        it.copy(showNumberRow = show)
+    }
+    fun setOneHandedMode(mode: String) = mutate(syncActiveProfile = false) {
+        it.copy(oneHandedMode = if (mode == "left" || mode == "right") mode else "off")
+    }
+    fun setAutoSpacePeriodEn(enabled: Boolean) = mutate(syncActiveProfile = false) {
+        it.copy(autoSpacePeriodEn = enabled)
+    }
+    fun recordRecentEmoji(emoji: String) = mutate(broadcast = false, syncActiveProfile = false) {
+        if (emoji.isEmpty()) return@mutate it
+        val next = (listOf(emoji) + it.recentEmojis.filter { e -> e != emoji }).take(28)
+        it.copy(recentEmojis = next)
     }
 
     fun getPerKeyText(cellIndex: Int): String {

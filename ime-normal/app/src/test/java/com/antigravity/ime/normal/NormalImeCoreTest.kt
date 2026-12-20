@@ -725,4 +725,118 @@ class NormalImeCoreTest {
         assertEquals("⇪", caps[2].first().label)
         assertEquals("Q", caps[0].first().label)
     }
+
+    @Test
+    fun autoSendAppFilterFlick12KeyNumberRowAndPrefsRoundTripWork() {
+        // 1. AutoSendAppFilter
+        val pkgs = com.antigravity.ime.normal.core.AutoSendAppFilter.normalizePackages(
+            listOf(" com.example.chat ", "", "com.example.stream", "com.example.chat")
+        )
+        assertEquals(listOf("com.example.chat", "com.example.stream"), pkgs)
+        val pkgSet = pkgs.toSet()
+        assertFalse(
+            com.antigravity.ime.normal.core.AutoSendAppFilter.shouldAutoSend(
+                false, com.antigravity.ime.normal.core.AutoSendFilterMode.ALL, pkgSet, "com.example.chat"
+            )
+        )
+        assertTrue(
+            com.antigravity.ime.normal.core.AutoSendAppFilter.shouldAutoSend(
+                true, com.antigravity.ime.normal.core.AutoSendFilterMode.ALL, pkgSet, "com.other"
+            )
+        )
+        assertTrue(
+            com.antigravity.ime.normal.core.AutoSendAppFilter.shouldAutoSend(
+                true, com.antigravity.ime.normal.core.AutoSendFilterMode.ALLOWLIST, pkgSet, "com.example.chat"
+            )
+        )
+        assertFalse(
+            com.antigravity.ime.normal.core.AutoSendAppFilter.shouldAutoSend(
+                true, com.antigravity.ime.normal.core.AutoSendFilterMode.ALLOWLIST, pkgSet, "com.other"
+            )
+        )
+        assertFalse(
+            com.antigravity.ime.normal.core.AutoSendAppFilter.shouldAutoSend(
+                true, com.antigravity.ime.normal.core.AutoSendFilterMode.BLOCKLIST, pkgSet, "com.example.stream"
+            )
+        )
+        assertTrue(
+            com.antigravity.ime.normal.core.AutoSendAppFilter.shouldAutoSend(
+                true, com.antigravity.ime.normal.core.AutoSendFilterMode.BLOCKLIST, pkgSet, "com.other"
+            )
+        )
+
+        // 2. NormalPrefs round-trip for app filter + layout + number row + one-handed + emoji
+        val snap = NormalPrefsSnapshot(
+            lastImeMode = ImeMode.MOZC,
+            lastMozcJapanese = true,
+            key1Mode = Key1Mode.FIXED,
+            fixedItemId = -1L,
+            avoidConsecutiveDuplicate = false,
+            newlinePresetId = SpecialCharConfig.NewlinePreset.U2029.id,
+            customNewlineSpec = "\\u2029",
+            whitespacePresetId = SpecialCharConfig.WhitespacePreset.SPACE_ZWNJ.id,
+            customWhitespaceSpec = "\\u0020\\u200C",
+            allowSearchAction = false,
+            learningEnabled = true,
+            backgroundType = BackgroundType.DARK,
+            backgroundMediaPath = null,
+            keyAlphaPercent = 78,
+            heightPortraitDp = 250,
+            heightLandscapeDp = 170,
+            autoSendEnabled = true,
+            autoSendDelayMs = 50,
+            autoSendFilterMode = com.antigravity.ime.normal.core.AutoSendFilterMode.ALLOWLIST,
+            autoSendFilterPackages = listOf("com.example.chat"),
+            lastAutoPackageName = "com.example.stream",
+            jpInputLayout = "flick12",
+            showNumberRow = false,
+            oneHandedMode = "right",
+            autoSpacePeriodEn = false,
+            recentEmojis = listOf("😊", "🔥")
+        )
+        val restored = NormalPrefs.deserializeSnapshot(NormalPrefs.serializeSnapshot(snap))
+        assertEquals(com.antigravity.ime.normal.core.AutoSendFilterMode.ALLOWLIST, restored.autoSendFilterMode)
+        assertEquals(listOf("com.example.chat"), restored.autoSendFilterPackages)
+        assertEquals("com.example.stream", restored.lastAutoPackageName)
+        assertEquals("flick12", restored.jpInputLayout)
+        assertFalse(restored.showNumberRow)
+        assertEquals("right", restored.oneHandedMode)
+        assertFalse(restored.autoSpacePeriodEn)
+        assertEquals(listOf("😊", "🔥"), restored.recentEmojis)
+
+        // 3. Flick12KeyLayout directions & dakuten/handakuten/small cycles
+        val aRow = listOf("あ", "い", "う", "え", "お")
+        assertEquals("あ", com.antigravity.ime.normal.ui.keyboard.Flick12KeyLayout.resolveFlickChar(aRow, 0f, 0f, 24f))
+        assertEquals("い", com.antigravity.ime.normal.ui.keyboard.Flick12KeyLayout.resolveFlickChar(aRow, -40f, 0f, 24f))
+        assertEquals("う", com.antigravity.ime.normal.ui.keyboard.Flick12KeyLayout.resolveFlickChar(aRow, 0f, -40f, 24f))
+        assertEquals("え", com.antigravity.ime.normal.ui.keyboard.Flick12KeyLayout.resolveFlickChar(aRow, 40f, 0f, 24f))
+        assertEquals("お", com.antigravity.ime.normal.ui.keyboard.Flick12KeyLayout.resolveFlickChar(aRow, 0f, 40f, 24f))
+        assertEquals('が', com.antigravity.ime.normal.ui.keyboard.Flick12KeyLayout.cycleDakutenSmall('か'))
+        assertEquals('ば', com.antigravity.ime.normal.ui.keyboard.Flick12KeyLayout.cycleDakutenSmall('は'))
+        assertEquals('ぱ', com.antigravity.ime.normal.ui.keyboard.Flick12KeyLayout.cycleDakutenSmall('ば'))
+        assertEquals('は', com.antigravity.ime.normal.ui.keyboard.Flick12KeyLayout.cycleDakutenSmall('ぱ'))
+        assertEquals('っ', com.antigravity.ime.normal.ui.keyboard.Flick12KeyLayout.cycleDakutenSmall('つ'))
+        assertEquals('づ', com.antigravity.ime.normal.ui.keyboard.Flick12KeyLayout.cycleDakutenSmall('っ'))
+        assertEquals('ゔ', com.antigravity.ime.normal.ui.keyboard.Flick12KeyLayout.cycleDakutenSmall('ぅ'))
+
+        // 4. QwertyHitTester number row & longPressChar
+        val withNum = com.antigravity.ime.normal.ui.keyboard.QwertyHitTester.buildRows(
+            isJapanese = false,
+            isSymbolLayer = false,
+            isShifted = false,
+            showNumberRow = true
+        )
+        assertEquals(5, withNum.size)
+        assertEquals("1", withNum[0].first().label)
+        assertEquals("0", withNum[0].last().label)
+        val noNum = com.antigravity.ime.normal.ui.keyboard.QwertyHitTester.buildRows(
+            isJapanese = false,
+            isSymbolLayer = false,
+            isShifted = false,
+            showNumberRow = false
+        )
+        assertEquals("1", com.antigravity.ime.normal.ui.keyboard.QwertyHitTester.longPressChar(noNum[0][0], false))
+        assertEquals(null, com.antigravity.ime.normal.ui.keyboard.QwertyHitTester.longPressChar(withNum[1][0], true))
+        assertEquals("?", com.antigravity.ime.normal.ui.keyboard.QwertyHitTester.longPressChar(noNum[3][1], false))
+    }
 }

@@ -122,7 +122,10 @@ class LightImeCoreTest {
             perKeyTexts = perKey,
             autoReduceKeyboardRender = true,
             autoSendEnabled = true,
-            autoSendDelayMs = 50
+            autoSendDelayMs = 50,
+            autoSendFilterMode = AutoSendFilterMode.BLOCKLIST,
+            autoSendFilterPackages = listOf("com.bank.app"),
+            lastAutoPackageName = "com.example.stream"
         )
         val snap = LightPrefs.deserializeToSnapshot(json)
         assertEquals("スロット2\u2029", snap.activeText)
@@ -135,6 +138,30 @@ class LightImeCoreTest {
         assertTrue(snap.autoReduceKeyboardRender)
         assertTrue(snap.autoSendEnabled)
         assertEquals(50, snap.autoSendDelayMs)
+        assertEquals(AutoSendFilterMode.BLOCKLIST, snap.autoSendFilterMode)
+        assertEquals(listOf("com.bank.app"), snap.autoSendFilterPackages)
+        assertEquals("com.example.stream", snap.lastAutoPackageName)
+
+        assertFalse(
+            AutoSendAppFilter.shouldAutoSend(
+                true, AutoSendFilterMode.BLOCKLIST, setOf("com.bank.app"), "com.bank.app"
+            )
+        )
+        assertTrue(
+            AutoSendAppFilter.shouldAutoSend(
+                true, AutoSendFilterMode.BLOCKLIST, setOf("com.bank.app"), "com.example.stream"
+            )
+        )
+        assertTrue(
+            AutoSendAppFilter.shouldAutoSend(
+                true, AutoSendFilterMode.ALLOWLIST, setOf("com.example.stream"), "com.example.stream"
+            )
+        )
+        assertFalse(
+            AutoSendAppFilter.shouldAutoSend(
+                true, AutoSendFilterMode.ALLOWLIST, setOf("com.example.stream"), "com.other.app"
+            )
+        )
 
         val sendOpt = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
         val goOpt = android.view.inputmethod.EditorInfo.IME_ACTION_GO

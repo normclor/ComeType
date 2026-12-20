@@ -352,4 +352,21 @@ Java_com_antigravity_ime_normal_mozc_NativeMozcBackend_nativeReset(
     }
 }
 
+JNIEXPORT void JNICALL
+Java_com_antigravity_ime_normal_mozc_NativeMozcBackend_nativeRemoveHistoryEntry(
+    JNIEnv* env, jobject, jstring reading, jstring word
+) {
+    try {
+        const char* rRaw = reading ? env->GetStringUTFChars(reading, nullptr) : nullptr;
+        const char* wRaw = word ? env->GetStringUTFChars(word, nullptr) : nullptr;
+        std::string r = rRaw ? rRaw : "";
+        std::string w = wRaw ? wRaw : "";
+        if (reading && rRaw) env->ReleaseStringUTFChars(reading, rRaw);
+        if (word && wRaw) env->ReleaseStringUTFChars(word, wRaw);
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_engine.removeHistoryEntry(r, w);
+    } catch (...) {
+    }
+}
+
 } // extern "C"

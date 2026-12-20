@@ -569,6 +569,179 @@ private fun BasicAndSpecialCharsTab(
                     }
                 }
             }
+
+            Spacer(Modifier.height(6.dp))
+            Text("自動送信アプリフィルター", fontWeight = FontWeight.Bold)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                com.antigravity.ime.normal.core.AutoSendFilterMode.entries.forEach { mode ->
+                    if (snap.autoSendFilterMode == mode) {
+                        Button(onClick = {
+                            prefs.setAutoSendFilterMode(mode)
+                            onPrefsChanged()
+                        }) { Text(mode.label, fontSize = 12.sp) }
+                    } else {
+                        OutlinedButton(onClick = {
+                            prefs.setAutoSendFilterMode(mode)
+                            onPrefsChanged()
+                        }) { Text(mode.label, fontSize = 12.sp) }
+                    }
+                }
+            }
+
+            if (snap.autoSendFilterMode != com.antigravity.ime.normal.core.AutoSendFilterMode.ALL) {
+                var showAppPicker by remember { mutableStateOf(false) }
+                var manualPkg by remember { mutableStateOf("") }
+                var appSearch by remember { mutableStateOf("") }
+                val configured = snap.autoSendFilterPackages
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Button(onClick = { showAppPicker = true }) {
+                        Text("インストール済みアプリから選択", fontSize = 12.sp)
+                    }
+                    if (snap.lastAutoPackageName.isNotEmpty() && snap.lastAutoPackageName !in configured) {
+                        OutlinedButton(onClick = {
+                            prefs.setAutoSendFilterPackages(configured + snap.lastAutoPackageName)
+                            onPrefsChanged()
+                            android.widget.Toast.makeText(
+                                context,
+                                "追加しました: ${snap.lastAutoPackageName}",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }) {
+                            Text("直前のアプリを追加: ${snap.lastAutoPackageName}", fontSize = 11.sp)
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedTextField(
+                        value = manualPkg,
+                        onValueChange = { manualPkg = it },
+                        label = { Text("パッケージ名を手動追加") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(onClick = {
+                        val clean = manualPkg.trim()
+                        if (clean.isNotEmpty()) {
+                            prefs.setAutoSendFilterPackages(configured + clean)
+                            manualPkg = ""
+                            onPrefsChanged()
+                        }
+                    }) { Text("追加") }
+                }
+
+                if (configured.isEmpty()) {
+                    Text(
+                        if (snap.autoSendFilterMode == com.antigravity.ime.normal.core.AutoSendFilterMode.ALLOWLIST) {
+                            "登録なし（現在は自動送信されません）"
+                        } else {
+                            "除外アプリなし（すべてのアプリで自動送信）"
+                        },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else {
+                    configured.forEach { pkg ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(pkg, modifier = Modifier.weight(1f), fontSize = 12.sp)
+                            OutlinedButton(onClick = {
+                                prefs.setAutoSendFilterPackages(configured.filter { it != pkg })
+                                onPrefsChanged()
+                            }) { Text("削除", fontSize = 11.sp) }
+                        }
+                    }
+                }
+
+                if (showAppPicker) {
+                    val installedApps = remember {
+                        val pm = context.packageManager
+                        val q = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                        pm.queryIntentActivities(q, 0)
+                            .mapNotNull { ri ->
+                                val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
+                                if (pkg == context.packageName) return@mapNotNull null
+                                val label = ri.loadLabel(pm)?.toString()?.ifBlank { pkg } ?: pkg
+                                pkg to label
+                            }
+                            .distinctBy { it.first }
+                            .sortedBy { it.second.lowercase() }
+                    }
+                    var tempSelected by remember(showAppPicker) {
+                        mutableStateOf(configured.toSet())
+                    }
+                    AlertDialog(
+                        onDismissRequest = { showAppPicker = false },
+                        title = { Text("自動送信フィルター対象アプリ") },
+                        text = {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().height(340.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = appSearch,
+                                    onValueChange = { appSearch = it },
+                                    label = { Text("アプリ名・パッケージ検索") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                val filtered = installedApps.filter { (pkg, label) ->
+                                    appSearch.isBlank() ||
+                                        label.contains(appSearch, ignoreCase = true) ||
+                                        pkg.contains(appSearch, ignoreCase = true)
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())
+                                ) {
+                                    filtered.forEach { (pkg, label) ->
+                                        val checked = pkg in tempSelected
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().clickable {
+                                                tempSelected = if (checked) tempSelected - pkg else tempSelected + pkg
+                                            }.padding(vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Checkbox(
+                                                checked = checked,
+                                                onCheckedChange = { on ->
+                                                    tempSelected = if (on) tempSelected + pkg else tempSelected - pkg
+                                                }
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                                Text(pkg, fontSize = 10.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            Button(onClick = {
+                                prefs.setAutoSendFilterPackages(tempSelected.toList())
+                                showAppPicker = false
+                                onPrefsChanged()
+                            }) { Text("保存") }
+                        },
+                        dismissButton = {
+                            OutlinedButton(onClick = { showAppPicker = false }) { Text("キャンセル") }
+                        }
+                    )
+                }
+            }
         }
 
         HorizontalDivider()
@@ -1091,6 +1264,67 @@ private fun MozcAndDictTab(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        Text("日本語キーボード配列", fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("qwerty" to "QWERTY（ローマ字）", "flick12" to "12キー フリック").forEach { (id, label) ->
+                if (snap.jpInputLayout == id) {
+                    Button(onClick = {
+                        prefs.setJpInputLayout(id)
+                        onPrefsChanged()
+                    }) { Text(label, fontSize = 12.sp) }
+                } else {
+                    OutlinedButton(onClick = {
+                        prefs.setJpInputLayout(id)
+                        onPrefsChanged()
+                    }) { Text(label, fontSize = 12.sp) }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("QWERTY に数字行を表示（1〜0）")
+            Switch(
+                checked = snap.showNumberRow,
+                onCheckedChange = {
+                    prefs.setShowNumberRow(it)
+                    onPrefsChanged()
+                }
+            )
+        }
+        Text("片手モード", fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("off" to "標準", "left" to "左寄せ", "right" to "右寄せ").forEach { (id, label) ->
+                if (snap.oneHandedMode == id) {
+                    Button(onClick = {
+                        prefs.setOneHandedMode(id)
+                        onPrefsChanged()
+                    }) { Text(label, fontSize = 12.sp) }
+                } else {
+                    OutlinedButton(onClick = {
+                        prefs.setOneHandedMode(id)
+                        onPrefsChanged()
+                    }) { Text(label, fontSize = 12.sp) }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("英語モードでスペース2回押し → \". \"")
+            Switch(
+                checked = snap.autoSpacePeriodEn,
+                onCheckedChange = {
+                    prefs.setAutoSpacePeriodEn(it)
+                    onPrefsChanged()
+                }
+            )
+        }
+        HorizontalDivider()
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

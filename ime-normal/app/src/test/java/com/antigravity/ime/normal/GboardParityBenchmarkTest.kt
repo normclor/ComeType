@@ -296,4 +296,27 @@ class GboardParityBenchmarkTest {
         val elapsedMs = (System.nanoTime() - t0) / 1_000_000.0
         println("English 38k+ prefix/casing/fuzzy suite (16 queries) completed in ${"%.1f".format(elapsedMs)} ms")
     }
+
+    @Test
+    fun emojiConversionAndRemoveHistoryEntryWork() {
+        val backend = loadProductionBackend()
+        val egao = typeText(backend, "えがお").candidates
+        assertTrue("Expected 😊 in $egao", egao.contains("😊"))
+        assertEquals("笑顔", egao.first())
+
+        val arigatou = typeText(backend, "ありがとう").candidates
+        assertTrue("Expected 🙏 in $arigatou", arigatou.contains("🙏"))
+
+        // Boost a lower candidate ("京") to #1, then removeHistoryEntry to restore normal ranking
+        val kyou = typeText(backend, "きょう").candidates
+        val kyoIdx = kyou.indexOf("京")
+        assertTrue(kyoIdx > 0)
+        backend.commitCandidate(kyoIdx)
+        typeText(backend, "きょう")
+        backend.commitCandidate(typeText(backend, "きょう").candidates.indexOf("京"))
+        assertEquals("京", typeText(backend, "きょう").candidates.first())
+
+        backend.removeHistoryEntry("きょう", "京")
+        assertEquals("今日", typeText(backend, "きょう").candidates.first())
+    }
 }

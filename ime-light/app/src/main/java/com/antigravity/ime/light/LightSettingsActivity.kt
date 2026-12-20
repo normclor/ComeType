@@ -308,6 +308,186 @@ class LightSettingsActivity : Activity() {
         }
         root.addView(autoSendDelayGroup)
 
+        val filterLabel = TextView(this).apply {
+            text = "自動送信アプリフィルター"
+            textSize = 13f
+            setPadding(0, dp(8), 0, dp(2))
+        }
+        root.addView(filterLabel)
+
+        val filterModeGroup = RadioGroup(this).apply {
+            orientation = RadioGroup.VERTICAL
+        }
+        val currentFilterMode = prefs.getAutoSendFilterMode()
+        val filterListContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(4), 0, dp(8))
+        }
+
+        fun rebuildFilterList() {
+            filterListContainer.removeAllViews()
+            val mode = prefs.getAutoSendFilterMode()
+            if (mode == AutoSendFilterMode.ALL) {
+                filterListContainer.visibility = View.GONE
+                return
+            }
+            filterListContainer.visibility = View.VISIBLE
+            val configured = prefs.getAutoSendFilterPackages()
+
+            val pickBtn = Button(this).apply {
+                text = "インストール済みアプリから選択"
+                setOnClickListener {
+                    val pm = packageManager
+                    val q = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    val apps = pm.queryIntentActivities(q, 0)
+                        .mapNotNull { ri ->
+                            val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
+                            if (pkg == packageName) return@mapNotNull null
+                            val label = ri.loadLabel(pm)?.toString()?.ifBlank { pkg } ?: pkg
+                            pkg to label
+                        }
+                        .distinctBy { it.first }
+                        .sortedBy { it.second.lowercase() }
+                    val selectedSet = configured.toMutableSet()
+                    val dialogRoot = LinearLayout(this@LightSettingsActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(16), dp(8), dp(16), dp(8))
+                    }
+                    val searchEdit = EditText(this@LightSettingsActivity).apply {
+                        hint = "アプリ名・パッケージ検索"
+                        isSingleLine = true
+                    }
+                    val scroll = ScrollView(this@LightSettingsActivity).apply {
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(300))
+                    }
+                    val listCol = LinearLayout(this@LightSettingsActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                    }
+                    fun populate(query: String) {
+                        listCol.removeAllViews()
+                        for ((pkg, label) in apps) {
+                            if (query.isNotBlank() && !label.contains(query, ignoreCase = true) && !pkg.contains(query, ignoreCase = true)) {
+                                continue
+                            }
+                            val cb = android.widget.CheckBox(this@LightSettingsActivity).apply {
+                                text = "$label\n$pkg"
+                                textSize = 12f
+                                isChecked = pkg in selectedSet
+                                setOnCheckedChangeListener { _, isChecked ->
+                                    if (isChecked) selectedSet.add(pkg) else selectedSet.remove(pkg)
+                                }
+                            }
+                            listCol.addView(cb)
+                        }
+                    }
+                    populate("")
+                    searchEdit.addTextChangedListener(object : TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                        override fun afterTextChanged(s: Editable?) {
+                            populate(s?.toString().orEmpty())
+                        }
+                    })
+                    scroll.addView(listCol)
+                    dialogRoot.addView(searchEdit)
+                    dialogRoot.addView(scroll)
+                    android.app.AlertDialog.Builder(this@LightSettingsActivity)
+                        .setTitle("自動送信フィルター対象アプリ")
+                        .setView(dialogRoot)
+                        .setPositiveButton("保存") { _, _ ->
+                            prefs.setAutoSendFilterPackages(selectedSet.toList())
+                            rebuildFilterList()
+                        }
+                        .setNegativeButton("キャンセル", null)
+                        .show()
+                }
+            }
+            filterListContainer.addView(pickBtn)
+
+            val lastPkg = prefs.getLastAutoPackageName()
+            if (lastPkg.isNotEmpty() && lastPkg !in configured) {
+                val addLastBtn = Button(this).apply {
+                    text = "直前のアプリを追加: $lastPkg"
+                    textSize = 11f
+                    setOnClickListener {
+                        prefs.setAutoSendFilterPackages(configured + lastPkg)
+                        rebuildFilterList()
+                    }
+                }
+                filterListContainer.addView(addLastBtn)
+            }
+
+            val manualRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val manualEdit = EditText(this).apply {
+                hint = "パッケージ名を手動追加"
+                isSingleLine = true
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val manualAddBtn = Button(this).apply {
+                text = "追加"
+                setOnClickListener {
+                    val clean = manualEdit.text?.toString()?.trim().orEmpty()
+                    if (clean.isNotEmpty()) {
+                        prefs.setAutoSendFilterPackages(prefs.getAutoSendFilterPackages() + clean)
+                        manualEdit.setText("")
+                        rebuildFilterList()
+                    }
+                }
+            }
+            manualRow.addView(manualEdit)
+            manualRow.addView(manualAddBtn)
+            filterListContainer.addView(manualRow)
+
+            if (configured.isEmpty()) {
+                filterListContainer.addView(TextView(this).apply {
+                    text = if (mode == AutoSendFilterMode.ALLOWLIST) {
+                        "登録なし（現在は自動送信されません）"
+                    } else {
+                        "除外アプリなし（すべてのアプリで自動送信）"
+                    }
+                    textSize = 11f
+                    setPadding(0, dp(4), 0, dp(4))
+                })
+            } else {
+                for (pkg in configured) {
+                    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    row.addView(TextView(this).apply {
+                        text = pkg
+                        textSize = 12f
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    row.addView(Button(this).apply {
+                        text = "削除"
+                        textSize = 11f
+                        setOnClickListener {
+                            prefs.setAutoSendFilterPackages(prefs.getAutoSendFilterPackages().filter { it != pkg })
+                            rebuildFilterList()
+                        }
+                    })
+                    filterListContainer.addView(row)
+                }
+            }
+        }
+
+        AutoSendFilterMode.entries.forEach { mode ->
+            val rb = RadioButton(this).apply {
+                id = View.generateViewId()
+                text = mode.label
+                tag = mode.id
+                isChecked = (currentFilterMode == mode)
+            }
+            filterModeGroup.addView(rb)
+        }
+        filterModeGroup.setOnCheckedChangeListener { grp, checkedId ->
+            val selected = grp.findViewById<RadioButton>(checkedId)
+            val mode = AutoSendFilterMode.fromId(selected?.tag as? String)
+            prefs.setAutoSendFilterMode(mode)
+            rebuildFilterList()
+        }
+        root.addView(filterModeGroup)
+        root.addView(filterListContainer)
+        rebuildFilterList()
+
         // Monochrome Theme
         root.addView(makeSectionHeader("外観（白黒モノトーンのみ）"))
         val themeGroup = RadioGroup(this).apply {

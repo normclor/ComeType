@@ -43,6 +43,8 @@ class LightAutoInputMethodService : InputMethodService() {
     private var lastConfigModified: Long = -1L
     private var lastAutoChosen: String? = null
     private var currentImeOptions: Int = 0
+    private var currentHostPackage: String = ""
+    private var lastRecordedPkg: String = ""
     private var pendingAutoSend: Runnable? = null
     @Volatile
     private var committedInCurrentInput: Boolean = false
@@ -94,6 +96,7 @@ class LightAutoInputMethodService : InputMethodService() {
         super.onStartInput(attribute, restarting)
         committedInCurrentInput = false
         currentImeOptions = attribute?.imeOptions ?: 0
+        recordHostPackage(attribute?.packageName)
         if (!restarting && attribute != null && attribute.inputType != 0) {
             triggerAutoCommit(isRestarting = false, isPassword = isPasswordInput(attribute.inputType))
         }
@@ -163,6 +166,7 @@ class LightAutoInputMethodService : InputMethodService() {
         try {
             super.onStartInputView(info, restarting)
             currentImeOptions = info?.imeOptions ?: currentImeOptions
+            recordHostPackage(info?.packageName)
             if (snapshot.autoReduceKeyboardRender) {
                 if (!committedInCurrentInput) {
                     triggerAutoCommit(isRestarting = restarting, isPassword = isPasswordInput(info?.inputType ?: 0))
@@ -214,9 +218,29 @@ class LightAutoInputMethodService : InputMethodService() {
         pendingAutoSend = null
     }
 
+    private fun recordHostPackage(pkg: String?) {
+        val clean = pkg?.trim().orEmpty()
+        if (clean.isNotEmpty()) currentHostPackage = clean
+        if (clean.isNotEmpty() && clean != packageName && clean != lastRecordedPkg) {
+            lastRecordedPkg = clean
+            mainHandler.post {
+                prefs.setLastAutoPackageName(clean)
+            }
+        }
+    }
+
     private fun scheduleAutoSendIfEnabled(isPassword: Boolean) {
         cancelPendingAutoSend()
-        if (!snapshot.autoSendEnabled || isPassword) return
+        if (isPassword) return
+        if (!AutoSendAppFilter.shouldAutoSend(
+                autoSendEnabled = snapshot.autoSendEnabled,
+                mode = snapshot.autoSendFilterMode,
+                packages = snapshot.autoSendFilterPackages.toSet(),
+                currentPackageName = currentHostPackage
+            )
+        ) {
+            return
+        }
         val delay = snapshot.autoSendDelayMs.coerceIn(0, 1000)
         if (delay <= 0) {
             ImfSendDispatcher.dispatchSend(currentInputConnection, currentImeOptions)

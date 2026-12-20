@@ -27,6 +27,7 @@ interface MozcBackend {
     fun setJapaneseMode(isJapanese: Boolean)
     fun setLearningEnabled(enabled: Boolean)
     fun clearHistory()
+    fun removeHistoryEntry(reading: String, word: String)
     fun reloadUserDictionary(entries: List<CustomDictEntryEntity>)
     fun loadSystemDictionaries(jpTsv: String, enTsv: String)
     fun loadSystemDictionariesWithFiles(baseJpTsv: String, enTsv: String, extraFilePaths: List<String>)
@@ -102,6 +103,7 @@ class NativeMozcBackend : MozcBackend {
     private external fun nativeSetJapaneseMode(isJapanese: Boolean)
     private external fun nativeSetLearningEnabled(enabled: Boolean)
     private external fun nativeClearHistory()
+    private external fun nativeRemoveHistoryEntry(reading: String, word: String)
     private external fun nativeReloadUserDictionary(
         readings: Array<String>,
         words: Array<String>,
@@ -134,6 +136,7 @@ class NativeMozcBackend : MozcBackend {
     override fun setJapaneseMode(isJapanese: Boolean) = nativeSetJapaneseMode(isJapanese)
     override fun setLearningEnabled(enabled: Boolean) = nativeSetLearningEnabled(enabled)
     override fun clearHistory() = nativeClearHistory()
+    override fun removeHistoryEntry(reading: String, word: String) = nativeRemoveHistoryEntry(reading, word)
 
     override fun reloadUserDictionary(entries: List<CustomDictEntryEntity>) {
         val r = Array(entries.size) { entries[it].reading }
@@ -341,6 +344,15 @@ class JvmMozcBackend : MozcBackend {
         historyBoost.clear()
         bigramBoost.clear()
         lastCommittedWord = ""
+    }
+    override fun removeHistoryEntry(reading: String, word: String) {
+        if (word.isEmpty()) return
+        if (reading.isNotEmpty()) {
+            historyBoost.remove("$reading\t$word")
+        } else {
+            historyBoost.keys.removeAll { it.endsWith("\t$word") }
+        }
+        bigramBoost.keys.removeAll { it.endsWith("\t$word") }
     }
     override fun reloadUserDictionary(entries: List<CustomDictEntryEntity>) { userDict = entries }
 

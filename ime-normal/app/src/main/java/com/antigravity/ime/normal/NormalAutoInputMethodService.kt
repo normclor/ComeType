@@ -23,6 +23,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.antigravity.ime.normal.core.AutoInputMode
 import com.antigravity.ime.normal.core.AutoInputResolver
+import com.antigravity.ime.normal.core.AutoSendAppFilter
 import com.antigravity.ime.normal.core.BackgroundType
 import com.antigravity.ime.normal.core.EnterActionHandler
 import com.antigravity.ime.normal.core.EnterDecision
@@ -66,6 +67,8 @@ class NormalAutoInputMethodService : InputMethodService() {
     private var lastNavBarBottomPx: Int = 0
     private var lastAutoChosen: String? = null
     private var currentImeOptions: Int = 0
+    private var currentHostPackage: String = ""
+    private var lastRecordedPkg: String = ""
     private var activeFieldOverride: FieldOverride = FieldOverride.NONE
     private var isInputViewVisible: Boolean = false
     @Volatile
@@ -145,6 +148,7 @@ class NormalAutoInputMethodService : InputMethodService() {
         super.onStartInput(attribute, restarting)
         committedInCurrentInput = false
         currentImeOptions = attribute?.imeOptions ?: 0
+        recordHostPackage(attribute?.packageName)
         activeFieldOverride = InputFieldClassifier.classify(attribute?.inputType ?: 0)
         if (!restarting && attribute != null && attribute.inputType != 0) {
             triggerAutoCommit(isRestarting = false)
@@ -269,6 +273,7 @@ class NormalAutoInputMethodService : InputMethodService() {
         Trace.beginSection("NormalAutoIME.onStartInputView")
         try {
             super.onStartInputView(info, restarting)
+            recordHostPackage(info?.packageName)
             val s = snap ?: prefs.snapshot()
             if (s.autoReduceKeyboardRender) {
                 isInputViewVisible = false
@@ -409,10 +414,30 @@ class NormalAutoInputMethodService : InputMethodService() {
         pendingAutoSend = null
     }
 
+    private fun recordHostPackage(pkg: String?) {
+        val clean = pkg?.trim().orEmpty()
+        currentHostPackage = clean
+        if (clean.isNotEmpty() && clean != packageName && clean != lastRecordedPkg) {
+            lastRecordedPkg = clean
+            serviceScope.launch {
+                prefs.setLastAutoPackageName(clean)
+            }
+        }
+    }
+
     private fun scheduleAutoSendIfEnabled() {
         cancelPendingAutoSend()
         val s = snap ?: prefs.snapshot()
-        if (!s.autoSendEnabled || activeFieldOverride == FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE) return
+        if (activeFieldOverride == FieldOverride.FORCE_MOZC_ENGLISH_PRIVATE) return
+        if (!AutoSendAppFilter.shouldAutoSend(
+                autoSendEnabled = s.autoSendEnabled,
+                mode = s.autoSendFilterMode,
+                packages = s.autoSendFilterPackages.toSet(),
+                currentPackageName = currentHostPackage
+            )
+        ) {
+            return
+        }
         val delay = s.autoSendDelayMs.coerceIn(0, 1000)
         if (delay <= 0) {
             ImfSendDispatcher.dispatchSend(currentInputConnection, currentImeOptions)

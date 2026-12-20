@@ -46,6 +46,7 @@ class MozcQwertyView(
     private var symbolPage = 0
     private var isShifted = false
     private var isCapsLocked = false
+    private var showNumberRow = false
     private var lastShiftDownMs = 0L
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -56,6 +57,9 @@ class MozcQwertyView(
     private var bsPointerId = -1
     private var bsDownX = 0f
     private var bsSwipedLeft = false
+    private var pressedKeyRect: RectF? = null
+    private var longPressRunnable: Runnable? = null
+    private var longPressPointerId = -1
     private var isJapanese = true
     private var darkBg = true
     private var keyAlphaPercent = 78
@@ -84,6 +88,7 @@ class MozcQwertyView(
         textSize = dp(17).toFloat()
         color = Color.WHITE
     }
+    private val pressPaint = Paint(0).apply { style = Paint.Style.FILL }
 
     private val handler = Handler(Looper.getMainLooper())
     private var repeatingBackspace = false
@@ -109,10 +114,11 @@ class MozcQwertyView(
         darkBackground: Boolean,
         alphaPercent: Int,
         heightDp: Int,
-        ultraFast: Boolean = false
+        ultraFast: Boolean = false,
+        numberRow: Boolean = false
     ) {
         val clampedAlpha = if (ultraFast) 100 else alphaPercent.coerceIn(0, 100)
-        val layerChanged = (isSymbolLayer != symbolLayer) || (isJapanese != japanese)
+        val layerChanged = (isSymbolLayer != symbolLayer) || (isJapanese != japanese) || (showNumberRow != numberRow)
         val appearanceChanged = (darkBg != darkBackground) || (keyAlphaPercent != clampedAlpha) || (ultraFastRender != ultraFast)
         val newH = dp(heightDp)
         val heightChanged = (targetHeightPx != newH)
@@ -123,6 +129,7 @@ class MozcQwertyView(
 
         isJapanese = japanese
         isSymbolLayer = symbolLayer
+        showNumberRow = numberRow
         darkBg = darkBackground
         keyAlphaPercent = clampedAlpha
         ultraFastRender = ultraFast
@@ -151,6 +158,12 @@ class MozcQwertyView(
         bakedBitmap = null
     }
 
+    fun setShiftState(shifted: Boolean) {
+        if (isJapanese || isCapsLocked || isShifted == shifted) return
+        isShifted = shifted
+        refreshLayer()
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         setMeasuredDimension(w, targetHeightPx)
@@ -166,6 +179,7 @@ class MozcQwertyView(
 
     override fun onDetachedFromWindow() {
         stopBackspaceRepeat()
+        cancelKeyLongPress()
         releaseCachedBitmap()
         super.onDetachedFromWindow()
     }
@@ -182,6 +196,7 @@ class MozcQwertyView(
             keyPaint.color = Color.argb(alpha, 46, 46, 56)
             fnPaint.color = Color.argb(alpha, 30, 32, 40)
             accentPaint.color = Color.argb(if (ultraFastRender) 255 else alpha.coerceAtLeast(130), 0, 130, 175)
+            pressPaint.color = Color.argb(75, 255, 255, 255)
             textPaint.color = Color.WHITE
             fnTextPaint.color = Color.WHITE
         } else {
@@ -189,6 +204,7 @@ class MozcQwertyView(
             keyPaint.color = Color.argb(alpha, 232, 234, 240)
             fnPaint.color = Color.argb(alpha, 206, 210, 220)
             accentPaint.color = Color.argb(if (ultraFastRender) 255 else alpha.coerceAtLeast(130), 25, 118, 210)
+            pressPaint.color = Color.argb(40, 0, 0, 0)
             val darkText = Color.rgb(20, 20, 26)
             textPaint.color = darkText
             fnTextPaint.color = darkText
@@ -196,7 +212,7 @@ class MozcQwertyView(
     }
 
     private fun rebuildModel() {
-        rows = QwertyHitTester.buildRows(isJapanese, isSymbolLayer, isShifted, symbolPage, isCapsLocked)
+        rows = QwertyHitTester.buildRows(isJapanese, isSymbolLayer, isShifted, symbolPage, isCapsLocked, showNumberRow)
     }
 
     private fun layoutKeys(w: Int, h: Int) {
@@ -270,9 +286,25 @@ class MozcQwertyView(
             } else {
                 drawAllKeys(canvas)
             }
+            if (!ultraFastRender) {
+                pressedKeyRect?.let { canvas.drawRect(it, pressPaint) }
+            }
         } finally {
             Trace.endSection()
         }
+    }
+
+    private fun cancelKeyLongPress() {
+        longPressRunnable?.let { handler.removeCallbacks(it) }
+        longPressRunnable = null
+        longPressPointerId = -1
+    }
+
+    private fun findDrawnRect(x: Float, y: Float): RectF? {
+        for (i in 0 until drawnKeys.size) {
+            if (drawnKeys[i].rect.contains(x, y)) return drawnKeys[i].rect
+        }
+        return null
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -284,6 +316,8 @@ class MozcQwertyView(
             val y = event.getY(idx)
             val key = QwertyHitTester.resolveKey(x, y, width, height, rows)
                 ?: return true
+            pressedKeyRect = findDrawnRect(x, y)
+            if (!ultraFastRender && pressedKeyRect != null) invalidate()
             if (key.action == QwertyHitTester.KeyAction.SPACE) {
                 spacePointerId = pointerId
                 spaceDownX = x
@@ -297,6 +331,19 @@ class MozcQwertyView(
                 bsSwipedLeft = false
             }
             dispatchKey(key)
+            val lpSym = QwertyHitTester.longPressChar(key, showNumberRow)
+            if (lpSym != null) {
+                cancelKeyLongPress()
+                longPressPointerId = pointerId
+                val r = Runnable {
+                    longPressRunnable = null
+                    longPressPointerId = -1
+                    callbacks.onBackspace()
+                    callbacks.onDirectSymbol(lpSym)
+                }
+                longPressRunnable = r
+                handler.postDelayed(r, 320L)
+            }
             return true
         }
         if (action == MotionEvent.ACTION_MOVE) {
@@ -337,6 +384,13 @@ class MozcQwertyView(
             action == MotionEvent.ACTION_CANCEL
         ) {
             val pointerId = event.getPointerId(event.actionIndex)
+            if (pointerId == longPressPointerId || action == MotionEvent.ACTION_CANCEL) {
+                cancelKeyLongPress()
+            }
+            if (pressedKeyRect != null) {
+                pressedKeyRect = null
+                if (!ultraFastRender) invalidate()
+            }
             if (pointerId == spacePointerId || action == MotionEvent.ACTION_CANCEL) {
                 if (action != MotionEvent.ACTION_CANCEL && !spaceMoved) {
                     callbacks.onSpace()

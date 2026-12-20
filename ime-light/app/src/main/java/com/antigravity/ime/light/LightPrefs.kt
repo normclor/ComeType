@@ -21,7 +21,10 @@ data class LightSnapshot(
     val autoRandomCandidates: List<String> = emptyList(),
     val autoReduceKeyboardRender: Boolean = false,
     val autoSendEnabled: Boolean = false,
-    val autoSendDelayMs: Int = 0
+    val autoSendDelayMs: Int = 0,
+    val autoSendFilterMode: AutoSendFilterMode = AutoSendFilterMode.ALL,
+    val autoSendFilterPackages: List<String> = emptyList(),
+    val lastAutoPackageName: String = ""
 )
 
 /**
@@ -61,7 +64,10 @@ class LightPrefs(context: Context) {
             autoRandomCandidates: List<String> = emptyList(),
             autoReduceKeyboardRender: Boolean = false,
             autoSendEnabled: Boolean = false,
-            autoSendDelayMs: Int = 0
+            autoSendDelayMs: Int = 0,
+            autoSendFilterMode: AutoSendFilterMode = AutoSendFilterMode.ALL,
+            autoSendFilterPackages: List<String> = emptyList(),
+            lastAutoPackageName: String = ""
         ): String {
             val root = JSONObject()
             root.put("selectedSlot", selectedSlot.coerceIn(0, SLOT_COUNT - 1))
@@ -73,6 +79,11 @@ class LightPrefs(context: Context) {
             root.put("autoReduceKeyboardRender", autoReduceKeyboardRender)
             root.put("autoSendEnabled", autoSendEnabled)
             root.put("autoSendDelayMs", autoSendDelayMs.coerceIn(0, 1000))
+            root.put("autoSendFilterMode", autoSendFilterMode.id)
+            val pkgArr = JSONArray()
+            for (p in AutoSendAppFilter.normalizePackages(autoSendFilterPackages)) pkgArr.put(p)
+            root.put("autoSendFilterPackages", pkgArr)
+            root.put("lastAutoPackageName", lastAutoPackageName)
             val autoArr = JSONArray()
             for (line in autoRandomCandidates) {
                 if (line.isNotEmpty()) autoArr.put(clampText(line))
@@ -117,7 +128,12 @@ class LightPrefs(context: Context) {
                 autoRandomCandidates = autoCands,
                 autoReduceKeyboardRender = root.optBoolean("autoReduceKeyboardRender", false),
                 autoSendEnabled = root.optBoolean("autoSendEnabled", false),
-                autoSendDelayMs = root.optInt("autoSendDelayMs", 0).coerceIn(0, 1000)
+                autoSendDelayMs = root.optInt("autoSendDelayMs", 0).coerceIn(0, 1000),
+                autoSendFilterMode = AutoSendFilterMode.fromId(root.optString("autoSendFilterMode", AutoSendFilterMode.ALL.id)),
+                autoSendFilterPackages = root.optJSONArray("autoSendFilterPackages")?.let { arr ->
+                    AutoSendAppFilter.normalizePackages((0 until arr.length()).map { arr.optString(it, "") })
+                } ?: emptyList(),
+                lastAutoPackageName = root.optString("lastAutoPackageName", "")
             )
         }
     }
@@ -250,6 +266,26 @@ class LightPrefs(context: Context) {
     fun getAutoSendDelayMs(): Int = readRoot().optInt("autoSendDelayMs", 0).coerceIn(0, 1000)
 
     fun setAutoSendDelayMs(delayMs: Int) = mutate { it.put("autoSendDelayMs", delayMs.coerceIn(0, 1000)) }
+
+    fun getAutoSendFilterMode(): AutoSendFilterMode =
+        AutoSendFilterMode.fromId(readRoot().optString("autoSendFilterMode", AutoSendFilterMode.ALL.id))
+
+    fun setAutoSendFilterMode(mode: AutoSendFilterMode) = mutate { it.put("autoSendFilterMode", mode.id) }
+
+    fun getAutoSendFilterPackages(): List<String> {
+        val arr = readRoot().optJSONArray("autoSendFilterPackages") ?: return emptyList()
+        return AutoSendAppFilter.normalizePackages((0 until arr.length()).map { arr.optString(it, "") })
+    }
+
+    fun setAutoSendFilterPackages(packages: List<String>) = mutate { obj ->
+        val arr = JSONArray()
+        for (p in AutoSendAppFilter.normalizePackages(packages)) arr.put(p)
+        obj.put("autoSendFilterPackages", arr)
+    }
+
+    fun getLastAutoPackageName(): String = readRoot().optString("lastAutoPackageName", "")
+
+    fun setLastAutoPackageName(pkg: String) = mutate { it.put("lastAutoPackageName", pkg.trim()) }
 
     fun getAutoRandomCandidates(): List<String> {
         val arr = readRoot().optJSONArray("autoRandomCandidates") ?: return emptyList()

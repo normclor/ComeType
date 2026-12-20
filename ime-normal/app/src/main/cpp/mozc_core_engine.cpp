@@ -294,6 +294,36 @@ void MozcCoreEngine::clearHistory() {
     }
 }
 
+void MozcCoreEngine::removeHistoryEntry(const std::string& reading, const std::string& word) {
+    if (word.empty()) return;
+    bool changed = false;
+    if (!reading.empty()) {
+        changed = (historyBoost_.erase(reading + "\t" + word) > 0) || changed;
+    } else {
+        for (auto it = historyBoost_.begin(); it != historyBoost_.end(); ) {
+            const std::string suffix = "\t" + word;
+            if (it->first.size() >= suffix.size() &&
+                it->first.compare(it->first.size() - suffix.size(), suffix.size(), suffix) == 0) {
+                it = historyBoost_.erase(it);
+                changed = true;
+            } else {
+                ++it;
+            }
+        }
+    }
+    const std::string bSuffix = "\t" + word;
+    for (auto it = bigramBoost_.begin(); it != bigramBoost_.end(); ) {
+        if (it->first.size() >= bSuffix.size() &&
+            it->first.compare(it->first.size() - bSuffix.size(), bSuffix.size(), bSuffix) == 0) {
+            it = bigramBoost_.erase(it);
+            changed = true;
+        } else {
+            ++it;
+        }
+    }
+    if (changed) saveHistory();
+}
+
 void MozcCoreEngine::reloadUserDictionary(const std::vector<DictEntry>& entries) {
     userDict_ = entries;
 }

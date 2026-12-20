@@ -40,11 +40,13 @@ class TopToolbarView(
         fun onEnter()
         fun onOpenSettings()
         fun onCandidateClicked(index: Int)
+        fun onCandidateLongClicked(index: Int)
         fun onToggleCandidateExpand()
         fun onDismissZeroQuery()
         fun onCycleProfile()
         fun onSelectProfile(profileId: String)
         fun onOpenClipboard()
+        fun onOpenEmojiPicker()
         fun onClipboardPaste(text: String)
         fun onClipboardTogglePin(id: String)
         fun onClipboardToggleExpand()
@@ -170,6 +172,7 @@ class TopToolbarView(
     private val btnEnter = makeToolBtn("↵") { callbacks.onEnter() }
     private val btnProfile: TextView
     private val btnClipboard = makeToolBtn("📋") { callbacks.onOpenClipboard() }
+    private val btnEmoji = makeToolBtn("😊") { callbacks.onOpenEmojiPicker() }
     private val btnEditBar = makeToolBtn("✂") { showEditBar() }
     private val btnSettings = makeToolBtn("⚙") { callbacks.onOpenSettings() }
 
@@ -197,16 +200,17 @@ class TopToolbarView(
 
         btnProfile = makeProfileBtn()
 
-        actionRow.addView(btnMode, weightLp(0.9f))
-        actionRow.addView(btnKey1OrLang, weightLp(0.95f))
-        actionRow.addView(btnSpaceTag, weightLp(0.95f))
-        actionRow.addView(btnProfile, weightLp(0.95f))
-        actionRow.addView(btnClipboard, weightLp(0.68f))
-        actionRow.addView(btnEditBar, weightLp(0.62f))
-        actionRow.addView(btnUndo, weightLp(0.65f))
-        actionRow.addView(btnBackspace, weightLp(0.65f))
-        actionRow.addView(btnEnter, weightLp(0.65f))
-        actionRow.addView(btnSettings, weightLp(0.65f))
+        actionRow.addView(btnMode, weightLp(0.85f))
+        actionRow.addView(btnKey1OrLang, weightLp(0.9f))
+        actionRow.addView(btnSpaceTag, weightLp(0.85f))
+        actionRow.addView(btnProfile, weightLp(0.85f))
+        actionRow.addView(btnClipboard, weightLp(0.62f))
+        actionRow.addView(btnEmoji, weightLp(0.62f))
+        actionRow.addView(btnEditBar, weightLp(0.58f))
+        actionRow.addView(btnUndo, weightLp(0.58f))
+        actionRow.addView(btnBackspace, weightLp(0.58f))
+        actionRow.addView(btnEnter, weightLp(0.58f))
+        actionRow.addView(btnSettings, weightLp(0.58f))
         addView(actionRow, LayoutParams(LayoutParams.MATCH_PARENT, heightPx))
 
         candidateScroll.addView(candidateStrip, LayoutParams(LayoutParams.WRAP_CONTENT, heightPx))
@@ -304,7 +308,7 @@ class TopToolbarView(
         btnProfile.text = activeProfileName
 
         val textColor = if (darkBg) Color.WHITE else Color.rgb(20, 20, 24)
-        listOf(btnMode, btnKey1OrLang, btnSpaceTag, btnProfile, btnClipboard, btnEditBar, btnBackspace, btnEnter, btnSettings, expandBtn, closeProfilePickerBtn, expandClipBtn, closeClipBtn, closeEditBarBtn).forEach {
+        listOf(btnMode, btnKey1OrLang, btnSpaceTag, btnProfile, btnClipboard, btnEmoji, btnEditBar, btnBackspace, btnEnter, btnSettings, expandBtn, closeProfilePickerBtn, expandClipBtn, closeClipBtn, closeEditBarBtn).forEach {
             it.setTextColor(textColor)
         }
         lastUndoEnabled = null
@@ -357,12 +361,17 @@ class TopToolbarView(
                 isSoundEffectsEnabled = false
                 isHapticFeedbackEnabled = false
                 isClickable = true
+                isLongClickable = true
                 if (index == selectedIndex) {
                     setTypeface(null, Typeface.BOLD)
                     setBackgroundColor(if (darkBg) Color.argb(75, 59, 130, 246) else Color.argb(45, 37, 99, 235))
                 }
                 setOnClickListener {
                     callbacks.onCandidateClicked(index)
+                }
+                setOnLongClickListener {
+                    callbacks.onCandidateLongClicked(index)
+                    true
                 }
             }
             candidateStrip.addView(tv, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
