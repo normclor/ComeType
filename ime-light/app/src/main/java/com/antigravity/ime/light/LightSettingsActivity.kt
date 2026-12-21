@@ -53,14 +53,12 @@ class LightSettingsActivity : Activity() {
         root.addView(makeSubtitle("5×9 全45キー固定テキスト超高速入力 / モノトーン専用 / 完全オフライン"))
 
         // Setup guide & IME activation buttons
-        statusText = TextView(this).apply {
-            textSize = 13f
-            setPadding(0, dp(6), 0, dp(8))
-        }
-        root.addView(statusText)
-
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        val isNight = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val setupCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeCardBg(isNight)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
             val lp = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -68,15 +66,28 @@ class LightSettingsActivity : Activity() {
             lp.bottomMargin = dp(16)
             layoutParams = lp
         }
+        statusText = TextView(this).apply {
+            textSize = 13f
+            setPadding(0, 0, 0, dp(10))
+        }
+        setupCard.addView(statusText)
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
         val enableBtn = Button(this).apply {
-            text = "1. IMEを有効化"
+            text = "1. 有効化"
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
                 startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
             }
         }
         val switchBtn = Button(this).apply {
-            text = "2. IMEを切替"
+            text = "2. 切替"
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
                 val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
@@ -85,7 +96,8 @@ class LightSettingsActivity : Activity() {
         }
         btnRow.addView(enableBtn)
         btnRow.addView(switchBtn)
-        root.addView(btnRow)
+        setupCard.addView(btnRow)
+        root.addView(setupCard)
 
         // Preset Slots 1..5
         root.addView(makeSectionHeader("固定テキスト プリセット (スロット1〜5)"))
@@ -714,10 +726,20 @@ class LightSettingsActivity : Activity() {
         setPadding(0, 0, 0, dp(10))
     }
 
+    private fun makeCardBg(isNight: Boolean): android.graphics.drawable.GradientDrawable {
+        return android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = dp(12).toFloat()
+            setColor(if (isNight) Color.rgb(24, 28, 38) else Color.rgb(255, 255, 255))
+            setStroke(dp(1), if (isNight) Color.rgb(42, 49, 66) else Color.rgb(226, 232, 240))
+        }
+    }
+
     private fun makeSectionHeader(text: String) = TextView(this).apply {
         this.text = text
         textSize = 15f
-        setPadding(0, dp(12), 0, dp(4))
+        setTypeface(null, android.graphics.Typeface.BOLD)
+        setPadding(0, dp(16), 0, dp(6))
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()

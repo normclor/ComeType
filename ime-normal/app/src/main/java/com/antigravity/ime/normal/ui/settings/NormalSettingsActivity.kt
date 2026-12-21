@@ -13,13 +13,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -53,12 +56,15 @@ import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -115,10 +121,106 @@ class NormalSettingsActivity : ComponentActivity() {
         repository = ImeDataRepository.getInstance(this)
 
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            ComeTypeTheme {
                 NormalSettingsScreen(prefs = prefs, repository = repository)
             }
         }
+    }
+}
+
+@Composable
+private fun ComeTypeTheme(
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    content: @Composable () -> Unit
+) {
+    val colorScheme = if (darkTheme) {
+        darkColorScheme(
+            primary = Color(0xFF60A5FA),
+            onPrimary = Color(0xFF0B1120),
+            primaryContainer = Color(0xFF1E3A5F),
+            onPrimaryContainer = Color(0xFFDBEAFE),
+            secondary = Color(0xFF94A3B8),
+            background = Color(0xFF0F1117),
+            onBackground = Color(0xFFF1F5F9),
+            surface = Color(0xFF181C26),
+            onSurface = Color(0xFFF1F5F9),
+            surfaceVariant = Color(0xFF232938),
+            onSurfaceVariant = Color(0xFF94A3B8),
+            outline = Color(0xFF334155),
+            outlineVariant = Color(0xFF2A3142)
+        )
+    } else {
+        lightColorScheme(
+            primary = Color(0xFF2563EB),
+            onPrimary = Color(0xFFFFFFFF),
+            primaryContainer = Color(0xFFDBEAFE),
+            onPrimaryContainer = Color(0xFF1E3A8A),
+            secondary = Color(0xFF475569),
+            background = Color(0xFFF6F7FB),
+            onBackground = Color(0xFF0F172A),
+            surface = Color(0xFFFFFFFF),
+            onSurface = Color(0xFF0F172A),
+            surfaceVariant = Color(0xFFEEF2F7),
+            onSurfaceVariant = Color(0xFF475569),
+            outline = Color(0xFFCBD5E1),
+            outlineVariant = Color(0xFFE2E8F0)
+        )
+    }
+    MaterialTheme(colorScheme = colorScheme, content = content)
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String? = null,
+    subtitle: String? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (!title.isNullOrEmpty()) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            if (!subtitle.isNullOrEmpty()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+private fun StatusPill(label: String, highlighted: Boolean = false) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Text(
+            label,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -141,11 +243,40 @@ private fun NormalSettingsScreen(
         scope.launch { snackbarHostState.showSnackbar(msg) }
     }
 
-    val tabs = listOf("基本・特殊文字", "キー配置", "テキストプール", "Mozc・辞書", "背景・外観")
+    val tabs = listOf("ホーム・Auto", "キー配置", "定型文", "日本語・辞書", "見た目")
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(title = { Text("C₀meType") })
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface
+                ),
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("C₀meType", fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                                StatusPill("LTS", highlighted = true)
+                            }
+                            Text(
+                                "プロファイル: ${snap.activeProfileName}",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
@@ -154,12 +285,16 @@ private fun NormalSettingsScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 8.dp) {
+            ScrollableTabRow(
+                selectedTabIndex = selectedTab,
+                edgePadding = 12.dp,
+                containerColor = MaterialTheme.colorScheme.surface
+            ) {
                 tabs.forEachIndexed { idx, title ->
                     Tab(
                         selected = selectedTab == idx,
                         onClick = { selectedTab = idx },
-                        text = { Text(title, maxLines = 1) }
+                        text = { Text(title, maxLines = 1, fontWeight = if (selectedTab == idx) FontWeight.Bold else FontWeight.Normal) }
                     )
                 }
             }
@@ -221,40 +356,74 @@ private fun BasicAndSpecialCharsTab(
     var showRenameProfileDialog by remember { mutableStateOf(false) }
     var profileNameInput by remember { mutableStateOf("") }
 
+    val imeEnabled = remember(snap) {
+        runCatching {
+            val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.enabledInputMethodList.any { it.packageName == context.packageName }
+        }.getOrDefault(false)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                modifier = Modifier.weight(1f),
-                onClick = { context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
-            ) {
-                Text("1. IMEを有効化")
+        SettingsSectionCard(
+            title = if (imeEnabled) "キーボードは有効です" else "まずはキーボードを有効にしましょう",
+            subtitle = if (imeEnabled) {
+                "下の「2. 切替」から C₀meType または C₀meType Auto を選んで使えます"
+            } else {
+                "端末の設定で C₀meType を ON にしてから切り替えてください"
             }
-            OutlinedButton(
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                    imm.showInputMethodPicker()
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    modifier = Modifier.weight(1f),
+                    onClick = { context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+                ) {
+                    Text("1. 有効化", fontSize = 13.sp)
                 }
+                OutlinedButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                        imm.showInputMethodPicker()
+                    }
+                ) {
+                    Text("2. 切替", fontSize = 13.sp)
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("2. IMEを切替")
+                StatusPill(
+                    label = if (snap.jpInputLayout == "flick12") "配列: 12キーフリック" else "配列: QWERTY",
+                    highlighted = true
+                )
+                StatusPill(
+                    label = if (snap.showNumberRow) "数字行: ON" else "数字行: OFF"
+                )
+                StatusPill(
+                    label = if (snap.autoSendEnabled) "自動送信: ON" else "自動送信: OFF",
+                    highlighted = snap.autoSendEnabled
+                )
+                StatusPill(
+                    label = when (snap.oneHandedMode) {
+                        "left" -> "片手: 左寄せ"
+                        "right" -> "片手: 右寄せ"
+                        else -> "片手: 標準"
+                    }
+                )
             }
         }
 
-        HorizontalDivider()
-        Text(
-            "プロファイル切替・管理（${snap.profiles.size}/${NormalPrefs.MAX_PROFILES}件）",
-            style = MaterialTheme.typography.titleMedium
-        )
-        Text(
-            "キー配置・個別テキスト・背景・特殊文字・自動入力設定をプロファイルごとに保存して切り替えられます",
-            style = MaterialTheme.typography.bodySmall
-        )
+        SettingsSectionCard(
+            title = "プロファイル切替・管理（${snap.profiles.size}/${NormalPrefs.MAX_PROFILES}件）",
+            subtitle = "キー配置・個別テキスト・背景・特殊文字・自動入力設定をプロファイルごとに保存して切り替えられます"
+        ) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             snap.profiles.forEach { profile ->
                 FilterChip(
@@ -295,7 +464,9 @@ private fun BasicAndSpecialCharsTab(
                 Text("削除")
             }
         }
+        }
 
+        SettingsSectionCard(title = "入力動作・特殊文字") {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -743,38 +914,42 @@ private fun BasicAndSpecialCharsTab(
                 }
             }
         }
-
-        HorizontalDivider()
-        Text("入力テスト欄 (${testText.length} 文字)", style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(
-            value = testText,
-            onValueChange = { testText = it },
-            label = { Text("ここでキー1/2・Mozc・特殊空白/改行をテスト") },
-            minLines = 3,
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedButton(onClick = { testText = "" }) {
-            Text("テスト欄をクリア")
         }
 
-        HorizontalDivider()
-        Text("アプリ情報・ライセンス", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "アプリ名: C₀meType\n作成者: NormC₀lor\nライセンス: All Rights Reserved（AI学習・再配布・二次配布の一切を禁止）\nサードパーティ: Mozc License (BSD 3-Clause) / SudachiDict (Apache-2.0)",
-            style = MaterialTheme.typography.bodyMedium
-        )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-                modifier = Modifier.weight(1f),
-                onClick = { showComeTypeLicenseDialog = true }
-            ) {
-                Text("C₀meTypeライセンスを表示")
+        SettingsSectionCard(
+            title = "入力テスト欄 (${testText.length} 文字)",
+            subtitle = "実際のキーボード操作・予測変換・特殊文字をここで試せます"
+        ) {
+            OutlinedTextField(
+                value = testText,
+                onValueChange = { testText = it },
+                label = { Text("ここでキー1/2・Mozc・特殊空白/改行をテスト") },
+                minLines = 3,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedButton(onClick = { testText = "" }) {
+                Text("テスト欄をクリア")
             }
-            OutlinedButton(
-                modifier = Modifier.weight(1f),
-                onClick = { showLicenseDialog = true }
-            ) {
-                Text("Mozcライセンス全文を表示")
+        }
+
+        SettingsSectionCard(title = "アプリ情報・ライセンス") {
+            Text(
+                "アプリ名: C₀meType\n作成者: NormC₀lor\nライセンス: All Rights Reserved（AI学習・再配布・二次配布の一切を禁止）\nサードパーティ: Mozc License (BSD 3-Clause) / SudachiDict (Apache-2.0)",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = { showComeTypeLicenseDialog = true }
+                ) {
+                    Text("C₀meTypeライセンス")
+                }
+                OutlinedButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = { showLicenseDialog = true }
+                ) {
+                    Text("Mozcライセンス全文")
+                }
             }
         }
     }
